@@ -1,0 +1,160 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Cloud-synced learner profile, active language selection, tutor persona, and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Learner display name (1..60 chars)." },
+        "photoUrl": { "type": "string", "description": "Optional Google avatar URL." },
+        "activeLanguage": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
+        "hobbies": { "type": "array", "description": "Selected hobby tags (max 12)." },
+        "xp": { "type": "integer", "description": "Total experience points across languages." },
+        "streakDays": { "type": "integer", "description": "Current daily streak count." },
+        "dailyChallengesCompleted": { "type": "integer", "description": "Total completed daily challenges." },
+        "selectedEnvironment": { "type": "string", "enum": ["MINIMAL", "SCIFI", "MOTORSPORT", "KIDS", "MUSIC"] },
+        "tutorVoiceGender": { "type": "string", "enum": ["FEMALE", "MALE", "NEUTRAL"] },
+        "tutorAgeGroup": { "type": "string", "enum": ["YOUNG", "ADULT", "WISE"] },
+        "humorEnabled": { "type": "boolean" },
+        "soundEffectsEnabled": { "type": "boolean" },
+        "socialShareEnabled": { "type": "boolean" },
+        "darkModeEnabled": { "type": "boolean" },
+        "onboardingCompleted": { "type": "boolean" },
+        "lastActiveEpochDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "displayName", "activeLanguage", "hobbies",
+        "xp", "streakDays", "dailyChallengesCompleted",
+        "selectedEnvironment", "tutorVoiceGender", "tutorAgeGroup",
+        "humorEnabled", "soundEffectsEnabled", "socialShareEnabled", "darkModeEnabled",
+        "onboardingCompleted", "lastActiveEpochDay", "createdAt", "updatedAt"
+      ]
+    },
+    "LanguageProgress": {
+      "title": "LanguageProgress",
+      "description": "Per-language CEFR level, adaptive difficulty, and skill evaluation scores.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "languageCode": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
+        "currentLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "adaptiveDifficulty": { "type": "number" },
+        "xp": { "type": "integer" },
+        "wordsMastered": { "type": "integer" },
+        "grammarTenseScore": { "type": "integer" },
+        "grammarArticlesScore": { "type": "integer" },
+        "grammarPrepositionsScore": { "type": "integer" },
+        "grammarConditionalsScore": { "type": "integer" },
+        "grammarPhrasalScore": { "type": "integer" },
+        "vocabScore": { "type": "integer" },
+        "listeningScore": { "type": "integer" },
+        "speakingScore": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "languageCode", "currentLevel", "adaptiveDifficulty",
+        "xp", "wordsMastered", "grammarTenseScore", "grammarArticlesScore",
+        "grammarPrepositionsScore", "grammarConditionalsScore", "grammarPhrasalScore",
+        "vocabScore", "listeningScore", "speakingScore", "createdAt", "updatedAt"
+      ]
+    },
+    "VocabProgressDoc": {
+      "title": "VocabProgressDoc",
+      "description": "Cloud-synced spaced-repetition card state and custom imported words per language.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "languageCode": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
+        "foreignText": { "type": "string" },
+        "czech": { "type": "string" },
+        "phonetic": { "type": "string" },
+        "exampleForeign": { "type": "string" },
+        "exampleCs": { "type": "string" },
+        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "category": { "type": "string" },
+        "colloquial": { "type": "boolean" },
+        "customDeck": { "type": "boolean" },
+        "repetitions": { "type": "integer" },
+        "intervalDays": { "type": "integer" },
+        "easeFactor": { "type": "number" },
+        "nextReviewMillis": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "wrongCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "languageCode", "foreignText", "czech", "phonetic", "exampleForeign", "exampleCs",
+        "level", "category", "colloquial", "customDeck", "repetitions",
+        "intervalDays", "easeFactor", "nextReviewMillis", "correctCount",
+        "wrongCount", "createdAt", "updatedAt"
+      ]
+    },
+    "LevelCertificate": {
+      "title": "LevelCertificate",
+      "description": "Official digital certificate awarded on passing a CEFR level exam for a language.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "languageCode": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
+        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "recipientName": { "type": "string" },
+        "scorePercent": { "type": "integer" },
+        "certificateCode": { "type": "string" },
+        "issuedDateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "languageCode", "level", "recipientName", "scorePercent",
+        "certificateCode", "issuedDateLabel", "createdAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public gamification leaderboard entry without PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "activeLanguage": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "currentLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "wordsMastered": { "type": "integer" },
+        "publicVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "displayName", "activeLanguage", "xp", "streakDays", "currentLevel",
+        "wordsMastered", "publicVisible", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile document scoped to userId."
+    },
+    "/users/{userId}/languageProgress/{langCode}": {
+      "schema": { "$ref": "#/entities/LanguageProgress" },
+      "description": "Per-language evaluation, level readiness, and grammar breakdown."
+    },
+    "/users/{userId}/vocabProgress/{cardId}": {
+      "schema": { "$ref": "#/entities/VocabProgressDoc" },
+      "description": "Per-user SRS card state and custom vocabulary progress across languages."
+    },
+    "/users/{userId}/certificates/{certId}": {
+      "schema": { "$ref": "#/entities/LevelCertificate" },
+      "description": "Per-user digital CEFR level certificates per language."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Opt-in public leaderboard entries keyed by userId."
+    }
+  }
+}

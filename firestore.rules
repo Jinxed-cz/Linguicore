@@ -1,0 +1,308 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLanguage(lang) {
+      return lang in ['EN', 'DE', 'ES', 'FR', 'IT'];
+    }
+
+    function isValidLevel(level) {
+      return level in ['A1', 'A2', 'B1', 'B2', 'C1'];
+    }
+
+    function isValidEnvironment(env) {
+      return env in ['MINIMAL', 'SCIFI', 'MOTORSPORT', 'KIDS', 'MUSIC'];
+    }
+
+    function isValidVoiceGender(gender) {
+      return gender in ['FEMALE', 'MALE', 'NEUTRAL'];
+    }
+
+    function isValidAgeGroup(age) {
+      return age in ['YOUNG', 'ADULT', 'WISE'];
+    }
+
+    function isValidScore(v) {
+      return v is int && v >= 0 && v <= 100;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             isValidLanguage(data.activeLanguage) &&
+             data.hobbies is list && data.hobbies.size() <= 12 &&
+             (data.hobbies.size() == 0 || (data.hobbies[0] is string && data.hobbies[0].size() <= 40)) &&
+             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
+             data.dailyChallengesCompleted is int && data.dailyChallengesCompleted >= 0 && data.dailyChallengesCompleted <= 100000 &&
+             isValidEnvironment(data.selectedEnvironment) &&
+             isValidVoiceGender(data.tutorVoiceGender) &&
+             isValidAgeGroup(data.tutorAgeGroup) &&
+             data.humorEnabled is bool &&
+             data.soundEffectsEnabled is bool &&
+             data.socialShareEnabled is bool &&
+             data.darkModeEnabled is bool &&
+             data.onboardingCompleted is bool &&
+             data.lastActiveEpochDay is int && data.lastActiveEpochDay >= 0 && data.lastActiveEpochDay <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLanguageProgress(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidLanguage(data.languageCode) &&
+             isValidLevel(data.currentLevel) &&
+             data.adaptiveDifficulty is number && data.adaptiveDifficulty >= 0.5 && data.adaptiveDifficulty <= 2.0 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             data.wordsMastered is int && data.wordsMastered >= 0 && data.wordsMastered <= 100000 &&
+             isValidScore(data.grammarTenseScore) &&
+             isValidScore(data.grammarArticlesScore) &&
+             isValidScore(data.grammarPrepositionsScore) &&
+             isValidScore(data.grammarConditionalsScore) &&
+             isValidScore(data.grammarPhrasalScore) &&
+             isValidScore(data.vocabScore) &&
+             isValidScore(data.listeningScore) &&
+             isValidScore(data.speakingScore) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVocabProgress(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidLanguage(data.languageCode) &&
+             data.foreignText is string && data.foreignText.size() >= 1 && data.foreignText.size() <= 120 &&
+             data.czech is string && data.czech.size() >= 1 && data.czech.size() <= 120 &&
+             data.phonetic is string && data.phonetic.size() <= 120 &&
+             data.exampleForeign is string && data.exampleForeign.size() <= 250 &&
+             data.exampleCs is string && data.exampleCs.size() <= 250 &&
+             isValidLevel(data.level) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.colloquial is bool &&
+             data.customDeck is bool &&
+             data.repetitions is int && data.repetitions >= 0 && data.repetitions <= 10000 &&
+             data.intervalDays is int && data.intervalDays >= 0 && data.intervalDays <= 36500 &&
+             data.easeFactor is number && data.easeFactor >= 1.1 && data.easeFactor <= 4.0 &&
+             data.nextReviewMillis is int && data.nextReviewMillis >= 0 &&
+             data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 100000 &&
+             data.wrongCount is int && data.wrongCount >= 0 && data.wrongCount <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCertificate(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidLanguage(data.languageCode) &&
+             isValidLevel(data.level) &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+             data.scorePercent is int && data.scorePercent >= 70 && data.scorePercent <= 100 &&
+             data.certificateCode is string && data.certificateCode.size() >= 4 && data.certificateCode.size() <= 40 &&
+             data.issuedDateLabel is string && data.issuedDateLabel.size() >= 4 && data.issuedDateLabel.size() <= 40 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             isValidLanguage(data.activeLanguage) &&
+             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
+             isValidLevel(data.currentLevel) &&
+             data.wordsMastered is int && data.wordsMastered >= 0 && data.wordsMastered <= 100000 &&
+             data.publicVisible is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'activeLanguage', 'hobbies',
+                         'xp', 'streakDays', 'dailyChallengesCompleted',
+                         'selectedEnvironment', 'tutorVoiceGender', 'tutorAgeGroup',
+                         'humorEnabled', 'soundEffectsEnabled', 'socialShareEnabled', 'darkModeEnabled',
+                         'onboardingCompleted', 'lastActiveEpochDay', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'photoUrl', 'activeLanguage', 'hobbies',
+                         'xp', 'streakDays', 'dailyChallengesCompleted',
+                         'selectedEnvironment', 'tutorVoiceGender', 'tutorAgeGroup',
+                         'humorEnabled', 'soundEffectsEnabled', 'socialShareEnabled', 'darkModeEnabled',
+                         'onboardingCompleted', 'lastActiveEpochDay', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'photoUrl', 'activeLanguage', 'hobbies',
+                         'xp', 'streakDays', 'dailyChallengesCompleted',
+                         'selectedEnvironment', 'tutorVoiceGender', 'tutorAgeGroup',
+                         'humorEnabled', 'soundEffectsEnabled', 'socialShareEnabled', 'darkModeEnabled',
+                         'onboardingCompleted', 'lastActiveEpochDay', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /languageProgress/{langCode} {
+        allow get: if isValidId(langCode) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(langCode) &&
+                         isOwner(userId) &&
+                         isValidLanguage(langCode) &&
+                         incoming().languageCode == langCode &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'languageCode', 'currentLevel', 'adaptiveDifficulty',
+                           'xp', 'wordsMastered', 'grammarTenseScore', 'grammarArticlesScore',
+                           'grammarPrepositionsScore', 'grammarConditionalsScore', 'grammarPhrasalScore',
+                           'vocabScore', 'listeningScore', 'speakingScore', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'languageCode', 'currentLevel', 'adaptiveDifficulty',
+                           'xp', 'wordsMastered', 'grammarTenseScore', 'grammarArticlesScore',
+                           'grammarPrepositionsScore', 'grammarConditionalsScore', 'grammarPhrasalScore',
+                           'vocabScore', 'listeningScore', 'speakingScore', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidLanguageProgress(incoming());
+
+        allow update: if isValidId(langCode) &&
+                         isOwner(userId) &&
+                         isValidLanguageProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().languageCode == existing().languageCode &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'currentLevel', 'adaptiveDifficulty', 'xp', 'wordsMastered',
+                           'grammarTenseScore', 'grammarArticlesScore', 'grammarPrepositionsScore',
+                           'grammarConditionalsScore', 'grammarPhrasalScore',
+                           'vocabScore', 'listeningScore', 'speakingScore', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(langCode) && isOwner(userId);
+      }
+
+      match /vocabProgress/{cardId} {
+        allow get: if isValidId(cardId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(cardId) &&
+                         isOwner(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'languageCode', 'foreignText', 'czech', 'phonetic', 'exampleForeign', 'exampleCs',
+                           'level', 'category', 'colloquial', 'customDeck', 'repetitions',
+                           'intervalDays', 'easeFactor', 'nextReviewMillis', 'correctCount',
+                           'wrongCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'languageCode', 'foreignText', 'czech', 'phonetic', 'exampleForeign', 'exampleCs',
+                           'level', 'category', 'colloquial', 'customDeck', 'repetitions',
+                           'intervalDays', 'easeFactor', 'nextReviewMillis', 'correctCount',
+                           'wrongCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVocabProgress(incoming());
+
+        allow update: if isValidId(cardId) &&
+                         isOwner(userId) &&
+                         isValidVocabProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().languageCode == existing().languageCode &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'foreignText', 'czech', 'phonetic', 'exampleForeign', 'exampleCs',
+                           'level', 'category', 'colloquial', 'repetitions',
+                           'intervalDays', 'easeFactor', 'nextReviewMillis', 'correctCount',
+                           'wrongCount', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(cardId) && isOwner(userId);
+      }
+
+      match /certificates/{certId} {
+        allow get: if isValidId(certId) && isOwner(userId);
+        allow list: if isOwner(userId);
+
+        allow create: if isValidId(certId) &&
+                         isOwner(userId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'languageCode', 'level', 'recipientName', 'scorePercent',
+                           'certificateCode', 'issuedDateLabel', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'languageCode', 'level', 'recipientName', 'scorePercent',
+                           'certificateCode', 'issuedDateLabel', 'createdAt'
+                         ]) &&
+                         isValidCertificate(incoming());
+
+        allow update: if false;
+        allow delete: if isValidId(certId) && isOwner(userId);
+      }
+    }
+
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId) && isSignedIn() && (existing().publicVisible == true || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && existing().publicVisible == true;
+
+      allow create: if isValidId(entryId) &&
+                       isOwner(entryId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'activeLanguage', 'xp', 'streakDays', 'currentLevel',
+                         'wordsMastered', 'publicVisible', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'activeLanguage', 'xp', 'streakDays', 'currentLevel',
+                         'wordsMastered', 'publicVisible', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLeaderboardEntry(incoming());
+
+      allow update: if isValidId(entryId) &&
+                       isOwner(entryId) &&
+                       isValidLeaderboardEntry(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'activeLanguage', 'xp', 'streakDays', 'currentLevel',
+                         'wordsMastered', 'publicVisible', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(entryId) && isOwner(entryId);
+    }
+  }
+}
