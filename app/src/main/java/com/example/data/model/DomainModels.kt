@@ -30,13 +30,66 @@ enum class TargetLanguage(
 enum class CefrLevel(
     val code: String,
     val czechTitle: String,
-    val nextLevel: String?
+    val standardSummaryCs: String,
+    val nextLevel: String?,
+    val realWorldExamCs: String,
+    val targetVocabEstimate: Int,
+    val canDoCs: String
 ) {
-    A1("A1", "Úplný začátečník", "A2"),
-    A2("A2", "Mírně pokročilý", "B1"),
-    B1("B1", "Středně pokročilý", "B2"),
-    B2("B2", "Vyšší pokročilý", "C1"),
-    C1("C1", "Pokročilý / Plynulý", null);
+    A1(
+        code = "A1",
+        czechTitle = "Úplný začátečník",
+        standardSummaryCs = "Základní slovní zásoba, představení se, přítomný čas a jednoduché fráze.",
+        nextLevel = "A2",
+        realWorldExamCs = "Cambridge Starters/Movers • Goethe A1 • DELE A1 • DELF A1 • CILS A1",
+        targetVocabEstimate = 350,
+        canDoCs = "Rozumí známým každodenním slovům, představí se a zeptá se na základní informace."
+    ),
+    A2(
+        code = "A2",
+        czechTitle = "Mírně pokročilý",
+        standardSummaryCs = "Běžné situace (cestování, kavárna, práce), minulý čas prostý a předpřítomný čas.",
+        nextLevel = "B1",
+        realWorldExamCs = "Cambridge A2 Key (KET) • Goethe A2 • DELE A2 • DELF A2 • CILS A2",
+        targetVocabEstimate = 850,
+        canDoCs = "Domluví se v běžných situacích, popíše minulé události, rodinu a bezprostřední okolí."
+    ),
+    B1(
+        code = "B1",
+        czechTitle = "Středně pokročilý",
+        standardSummaryCs = "Souvislé vyjadřování názorů, předložkové vazby, trpný rod a pracovní situace.",
+        nextLevel = "B2",
+        realWorldExamCs = "Cambridge B1 Preliminary (PET) • Goethe B1 • DELE B1 • DELF B1 • CILS B1",
+        targetVocabEstimate = 1800,
+        canDoCs = "Samostatně řeší situace na cestách i v práci, umí vysvětlit své názory, důvody a plány."
+    ),
+    B2(
+        code = "B2",
+        czechTitle = "Vyšší pokročilý",
+        standardSummaryCs = "Plynulá debata, 2. a 3. kondicionál, nepřímá řeč a předminulý čas (Past Perfect).",
+        nextLevel = "C1",
+        realWorldExamCs = "Cambridge B2 First (FCE) • Goethe B2 • DELE B2 • DELF B2 • CILS B2",
+        targetVocabEstimate = 3500,
+        canDoCs = "Plynule diskutuje s rodilými mluvčími, obhájí stanovisko a zvládne složitější texty."
+    ),
+    C1(
+        code = "C1",
+        czechTitle = "Pokročilý / Plynulý",
+        standardSummaryCs = "Inverze, subjunktiv, idiomatické obraty, akademický a profesní registr.",
+        nextLevel = "C2",
+        realWorldExamCs = "Cambridge C1 Advanced (CAE) • Goethe C1 • DELE C1 • DALF C1 • CILS C1",
+        targetVocabEstimate = 6500,
+        canDoCs = "Vyjadřuje se pohotově a bez hledání slov v pracovním, akademickém i společenském kontextu."
+    ),
+    C2(
+        code = "C2",
+        czechTitle = "Rodilý mluvčí / Mistrovství",
+        standardSummaryCs = "Jemné stylistické odstíny, ironie, rétorika, smíšené podmínky a přirozené idiomy.",
+        nextLevel = null,
+        realWorldExamCs = "Cambridge C2 Proficiency (CPE) • Goethe C2 GDS • DELE C2 • DALF C2 • CILS C2",
+        targetVocabEstimate = 10000,
+        canDoCs = "Bez námahy rozumí téměř všemu slyšenému i čtenému a vyjadřuje se s přesností rodilého mluvčího."
+    );
 
     companion object {
         fun fromCode(code: String?): CefrLevel =
@@ -44,58 +97,30 @@ enum class CefrLevel(
     }
 }
 
-enum class StudyEnvironment(
+enum class TeachingStyle(
     val code: String,
     val czechTitle: String,
-    val subtitle: String,
-    val tutorName: String,
-    val tutorEntrance: String,
-    @DrawableRes val avatarRes: Int?
+    val subtitleCs: String
 ) {
-    MINIMAL(
-        code = "MINIMAL",
-        czechTitle = "Minimalistický klid",
-        subtitle = "Čisté noční studio bez rušivých prvků",
-        tutorName = "Koučka Klára",
-        tutorEntrance = "Vítej v klidném studiu. Soustřeďme se na čistý projev a přesnou výslovnost.",
-        avatarRes = null
+    STRUCTURAL(
+        code = "STRUCTURAL",
+        czechTitle = "Logický vzorec",
+        subtitleCs = "Přehledná struktura věty, koncovek a jasné pravidlo"
     ),
-    SCIFI(
-        code = "SCIFI",
-        czechTitle = "Sci-Fi Vesmír",
-        subtitle = "Mimozemšťané, raketoplány a galaktická loď",
-        tutorName = "Velitel Zyx-9",
-        tutorEntrance = "Příjem z paluby hvězdné lodi Nebula! Mimozemský lingvista Zyx je připraven na přenos.",
-        avatarRes = R.drawable.img_tutor_scifi
+    ANALOGY_CZ(
+        code = "ANALOGY_CZ",
+        czechTitle = "Přirovnání k češtině",
+        subtitleCs = "Lidské vysvětlení bez pouček přes českou intuici"
     ),
-    MOTORSPORT(
-        code = "MOTORSPORT",
-        czechTitle = "Motorsport Garáž",
-        subtitle = "Motorky, auta a vůně benzínu",
-        tutorName = "Fousatý motorkář Marek",
-        tutorEntrance = "Marek právě dorazil v kožené bundě, otočil si židli opěradlem dopředu, sedl si na ni naopak a mrkl na tebe.",
-        avatarRes = R.drawable.img_tutor_motorsport
-    ),
-    KIDS(
-        code = "KIDS",
-        czechTitle = "Pohádkový svět",
-        subtitle = "Hravé bytosti a kouzelný les pro děti",
-        tutorName = "Lesní víla Lumi",
-        tutorEntrance = "Kouzelná víla Lumi rozvířila zlatý prach mezi světluškami a usmála se na tebe!",
-        avatarRes = R.drawable.img_tutor_kids
-    ),
-    MUSIC(
-        code = "MUSIC",
-        czechTitle = "Hudba & Rock",
-        subtitle = "Koncertní pódium, kytary a rocková energie",
-        tutorName = "Rocker Dan",
-        tutorEntrance = "Drsný rocker Dan odložil elektrickou kytaru k zesilovači a naladil se na tvůj rytmus!",
-        avatarRes = R.drawable.img_tutor_music
+    CONTEXT_DRILL(
+        code = "CONTEXT_DRILL",
+        czechTitle = "Věty ze života",
+        subtitleCs = "Srovnání krátkých reálných situací vedle sebe"
     );
 
     companion object {
-        fun fromCode(code: String?): StudyEnvironment =
-            entries.firstOrNull { it.code == code } ?: MINIMAL
+        fun fromCode(code: String?): TeachingStyle =
+            entries.firstOrNull { it.code == code } ?: STRUCTURAL
     }
 }
 
@@ -121,13 +146,109 @@ enum class TutorAgeGroup(val code: String, val czechLabel: String) {
     }
 }
 
-enum class LearningMode(val czechTitle: String) {
-    FLASHCARDS("Kartičky"),
-    QUIZ("Kvíz"),
-    LISTENING("Poslech"),
-    GRAMMAR("Gramatika"),
-    PRONUNCIATION("Výslovnost"),
-    DIALOGUE("Dialogy")
+enum class TutorVoiceStyle(val code: String, val czechLabel: String, val descriptionCs: String) {
+    NATURAL("NATURAL", "Přirozený rozhovor", "Čistý, klidný a přirozený mluvený projev"),
+    STORYTELLER_LISKA("STORYTELLER_LISKA", "Vypravěč (styl Pavel Liška)", "Uvolněný, hravý, lehce poetický a vřelý přednes");
+
+    companion object {
+        fun fromCode(code: String?): TutorVoiceStyle =
+            entries.firstOrNull { it.code == code } ?: NATURAL
+    }
+}
+
+enum class StudyEnvironment(
+    val code: String,
+    val czechTitle: String,
+    val subtitle: String,
+    val tutorName: String,
+    val shortName: String,
+    val defaultGender: TutorVoiceGender,
+    val defaultAge: TutorAgeGroup,
+    val geminiVoiceMale: String,
+    val geminiVoiceFemale: String,
+    val tutorEntrance: String,
+    @DrawableRes val avatarRes: Int?
+) {
+    MINIMAL(
+        code = "MINIMAL",
+        czechTitle = "Klára",
+        subtitle = "Klidný konverzační styl",
+        tutorName = "Klára",
+        shortName = "Klára",
+        defaultGender = TutorVoiceGender.FEMALE,
+        defaultAge = TutorAgeGroup.YOUNG,
+        geminiVoiceMale = "Umbriel",
+        geminiVoiceFemale = "Sulafat",
+        tutorEntrance = "Klára se klidně usmála do kamery a přivítala tě.",
+        avatarRes = R.drawable.img_face_minimal_1796584349183
+    ),
+    SCIFI(
+        code = "SCIFI",
+        czechTitle = "Zyx-9",
+        subtitle = "Sci-Fi styl",
+        tutorName = "Zyx-9",
+        shortName = "Zyx-9",
+        defaultGender = TutorVoiceGender.FEMALE,
+        defaultAge = TutorAgeGroup.YOUNG,
+        geminiVoiceMale = "Rasalgethi",
+        geminiVoiceFemale = "Erinome",
+        tutorEntrance = "Zyx-9 navázala živé spojení z můstku lodi.",
+        avatarRes = R.drawable.img_face_scifi_1796584351938
+    ),
+    MOTORSPORT(
+        code = "MOTORSPORT",
+        czechTitle = "Marek",
+        subtitle = "Uvolněný kamarádský styl",
+        tutorName = "Marek",
+        shortName = "Marek",
+        defaultGender = TutorVoiceGender.MALE,
+        defaultAge = TutorAgeGroup.YOUNG,
+        geminiVoiceMale = "Zubenelgenubi",
+        geminiVoiceFemale = "Kore",
+        tutorEntrance = "Marek se opřel o ponk v dílně a přátelsky na tebe kývl.",
+        avatarRes = R.drawable.img_face_motorsport_1796584350347
+    ),
+    KIDS(
+        code = "KIDS",
+        czechTitle = "Lumi",
+        subtitle = "Hravý pohádkový styl",
+        tutorName = "Lumi",
+        shortName = "Lumi",
+        defaultGender = TutorVoiceGender.FEMALE,
+        defaultAge = TutorAgeGroup.YOUNG,
+        geminiVoiceMale = "Puck",
+        geminiVoiceFemale = "Leda",
+        tutorEntrance = "Lumi se usmála v prosluněném lese.",
+        avatarRes = R.drawable.img_face_kids_1796584350568
+    ),
+    MUSIC(
+        code = "MUSIC",
+        czechTitle = "Dan",
+        subtitle = "Hudební pohoda",
+        tutorName = "Dan",
+        shortName = "Dan",
+        defaultGender = TutorVoiceGender.MALE,
+        defaultAge = TutorAgeGroup.YOUNG,
+        geminiVoiceMale = "Fenrir",
+        geminiVoiceFemale = "Zephyr",
+        tutorEntrance = "Dan odložil kytaru a naladil se na tvůj rytmus.",
+        avatarRes = R.drawable.img_face_music_1796584351896
+    );
+
+    companion object {
+        fun fromCode(code: String?): StudyEnvironment =
+            entries.firstOrNull { it.code == code } ?: MINIMAL
+    }
+}
+
+enum class LearningMode(val czechTitle: String, val shortHelpCs: String) {
+    GUIDED("Stezka A1–C2", "Krok za krokem od nuly k rodilému mluvčímu: slovíčka, spojovačka a věty"),
+    FLASHCARDS("Kartičky", "Chytré opakování slovíček se zvukem a tvary"),
+    QUIZ("Kvíz", "Rychlý výběr správného překladu a významu"),
+    LISTENING("Poslech", "Poznej slovíčko podle přirozeného mluveného slova"),
+    GRAMMAR("Gramatika", "Výklad časů, členů a vazeb od A1 až po C2"),
+    PRONUNCIATION("Výslovnost", "Přesná kontrola tvé mluvené výslovnosti"),
+    DIALOGUE("Dialogy", "Reálné dospělé rozhovory od kavárny po pracovní vyjednávání")
 }
 
 enum class GrammarTopic(val czechTitle: String) {
@@ -137,19 +258,6 @@ enum class GrammarTopic(val czechTitle: String) {
     CONDITIONALS("Podmínkové věty"),
     PHRASALS("Fráze a idiomy")
 }
-
-enum class EasterEggType {
-    CRACK,
-    EXPLOSION,
-    MUSHROOM,
-    FUNNY_MISTAKE
-}
-
-data class EasterEggEvent(
-    val type: EasterEggType,
-    val comment: String,
-    val timestamp: Long = System.currentTimeMillis()
-)
 
 data class VocabItem(
     val id: String,
@@ -170,7 +278,31 @@ data class VocabItem(
     val nextReviewMillis: Long = 0L,
     val correctCount: Int = 0,
     val wrongCount: Int = 0,
-    val easterEggTrigger: EasterEggType? = null
+    val grammarForms: List<String> = emptyList(),
+    val lessonOrder: Int = 1,
+    val grammarNoteCs: String = ""
+)
+
+data class LessonSentence(
+    val foreignText: String,
+    val czechText: String,
+    val grammarTipCs: String
+)
+
+data class LessonUnit(
+    val id: String,
+    val languageCode: String,
+    val lessonNumber: Int,
+    val level: CefrLevel,
+    val titleCs: String,
+    val subtitleCs: String,
+    val grammarRuleTitleCs: String,
+    val grammarRuleExplanationCs: String,
+    val altExplanationAnalogyCs: String = "",
+    val altExplanationContextCs: String = "",
+    val wordsOnly: Boolean,
+    val vocabIds: List<String>,
+    val practiceSentences: List<LessonSentence> = emptyList()
 )
 
 data class GrammarQuestion(
@@ -213,6 +345,13 @@ data class LevelReadiness(
     val examUnlocked: Boolean
 )
 
+data class DailyProgressPoint(
+    val epochDay: Long,
+    val dateLabel: String,
+    val xpEarned: Int,
+    val overallPercent: Int
+)
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfileDoc(
@@ -227,12 +366,12 @@ data class UserProfileDoc(
     val dailyChallengesCompleted: Long = 0L,
     val selectedEnvironment: String = "MINIMAL",
     val tutorVoiceGender: String = "FEMALE",
-    val tutorAgeGroup: String = "ADULT",
-    val humorEnabled: Boolean = true,
+    val tutorAgeGroup: String = "YOUNG",
+    val humorEnabled: Boolean = false,
     val soundEffectsEnabled: Boolean = true,
-    val socialShareEnabled: Boolean = true,
-    val darkModeEnabled: Boolean = true,
-    val onboardingCompleted: Boolean = false,
+    val socialShareEnabled: Boolean = false,
+    val darkModeEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = true,
     val lastActiveEpochDay: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -248,14 +387,14 @@ data class LanguageProgressDoc(
     val adaptiveDifficulty: Double = 1.0,
     val xp: Long = 0L,
     val wordsMastered: Long = 0L,
-    val grammarTenseScore: Long = 20L,
-    val grammarArticlesScore: Long = 20L,
-    val grammarPrepositionsScore: Long = 20L,
-    val grammarConditionalsScore: Long = 15L,
-    val grammarPhrasalScore: Long = 20L,
-    val vocabScore: Long = 25L,
-    val listeningScore: Long = 20L,
-    val speakingScore: Long = 20L,
+    val grammarTenseScore: Long = 0L,
+    val grammarArticlesScore: Long = 0L,
+    val grammarPrepositionsScore: Long = 0L,
+    val grammarConditionalsScore: Long = 0L,
+    val grammarPhrasalScore: Long = 0L,
+    val vocabScore: Long = 0L,
+    val listeningScore: Long = 0L,
+    val speakingScore: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -283,20 +422,6 @@ data class VocabProgressDoc(
     val wrongCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
-
-@Keep
-@IgnoreExtraProperties
-data class LevelCertificateDoc(
-    @DocumentId val id: String = "",
-    val userId: String = "",
-    val languageCode: String = "EN",
-    val level: String = "A1",
-    val recipientName: String = "",
-    val scorePercent: Long = 0L,
-    val certificateCode: String = "",
-    val issuedDateLabel: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

@@ -40,7 +40,7 @@
       "properties": {
         "userId": { "type": "string" },
         "languageCode": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
-        "currentLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "currentLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
         "adaptiveDifficulty": { "type": "number" },
         "xp": { "type": "integer" },
         "wordsMastered": { "type": "integer" },
@@ -74,7 +74,7 @@
         "phonetic": { "type": "string" },
         "exampleForeign": { "type": "string" },
         "exampleCs": { "type": "string" },
-        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
         "category": { "type": "string" },
         "colloquial": { "type": "boolean" },
         "customDeck": { "type": "boolean" },
@@ -101,7 +101,7 @@
       "properties": {
         "userId": { "type": "string" },
         "languageCode": { "type": "string", "enum": ["EN", "DE", "ES", "FR", "IT"] },
-        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1"] },
+        "level": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
         "recipientName": { "type": "string" },
         "scorePercent": { "type": "integer" },
         "certificateCode": { "type": "string" },

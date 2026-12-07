@@ -1,29 +1,38 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.SoundEffect
+import com.example.core.LessonCheckpoint
+import com.example.core.LocalPrefsManager
 import com.example.core.SoundAndSpeechManager
+import com.example.core.SoundEffect
 import com.example.data.local.OfflinePackEntity
+import com.example.data.local.UnitMasteryEntity
 import com.example.data.model.CefrLevel
-import com.example.data.model.EasterEggEvent
-import com.example.data.model.EasterEggType
+import com.example.data.model.DailyProgressPoint
 import com.example.data.model.GrammarTopic
 import com.example.data.model.LanguageProgressDoc
 import com.example.data.model.LeaderboardEntryDoc
-import com.example.data.model.LevelCertificateDoc
+import com.example.data.model.LessonUnit
 import com.example.data.model.LevelReadiness
 import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
+import com.example.data.model.TeachingStyle
 import com.example.data.model.TutorAgeGroup
 import com.example.data.model.TutorVoiceGender
+import com.example.data.model.TutorVoiceStyle
 import com.example.data.model.UserProfileDoc
 import com.example.data.model.VocabItem
 import com.example.data.remote.AiTutorRepository
 import com.example.data.remote.ChatMessage
 import com.example.data.remote.LanguageRepository
+import com.example.data.remote.TutorAction
+import com.example.data.remote.parseTutorReply
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +40,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -57,10 +68,13 @@ data class DashboardUiModel(
     val readiness: LevelReadiness,
     val vocabDeck: List<VocabItem>,
     val offlinePacks: List<OfflinePackEntity>,
-    val certificates: List<LevelCertificateDoc>,
-    val leaderboard: List<LeaderboardEntryDoc>
+    val leaderboard: List<LeaderboardEntryDoc>,
+    val dailyTrend: List<DailyProgressPoint>,
+    val unitMastery: List<UnitMasteryEntity> = emptyList(),
+    val isLocalMode: Boolean
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(
     private val repo: LanguageRepository,
     private val aiRepo: AiTutorRepository,
@@ -70,9 +84,6 @@ class MainViewModel(
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
-
-    private val _activeEasterEgg = MutableStateFlow<EasterEggEvent?>(null)
-    val activeEasterEgg: StateFlow<EasterEggEvent?> = _activeEasterEgg.asStateFlow()
 
     private val _showAbsenceRefresher = MutableStateFlow(false)
     val showAbsenceRefresher: StateFlow<Boolean> = _showAbsenceRefresher.asStateFlow()
@@ -84,47 +95,153 @@ class MainViewModel(
     private val _aiChatState = MutableStateFlow<AiChatState>(AiChatState.Idle)
     val aiChatState: StateFlow<AiChatState> = _aiChatState.asStateFlow()
 
-    private val _lastIssuedCertificate = MutableStateFlow<LevelCertificateDoc?>(null)
-    val lastIssuedCertificate: StateFlow<LevelCertificateDoc?> = _lastIssuedCertificate.asStateFlow()
+    private val _activeTutorAction = MutableStateFlow<TutorAction?>(null)
+    val activeTutorAction: StateFlow<TutorAction?> = _activeTutorAction.asStateFlow()
+
+    private val _adaptiveExplainState = MutableStateFlow<UiState<String>?>(null)
+    val adaptiveExplainState: StateFlow<UiState<String>?> = _adaptiveExplainState.asStateFlow()
+
+    private val _activeSpokenMessageId = MutableStateFlow<String?>(null)
+    val activeSpokenMessageId: StateFlow<String?> = _activeSpokenMessageId.asStateFlow()
+
+    val completedPlacements: StateFlow<Set<String>> = LocalPrefsManager.completedPlacements
+    val lessonCheckpoints: StateFlow<Map<String, LessonCheckpoint>> = LocalPrefsManager.lessonCheckpoints
+    val voiceStyle: StateFlow<TutorVoiceStyle> = LocalPrefsManager.voiceStyle
+    val teachingStyle: StateFlow<TeachingStyle> = LocalPrefsManager.teachingStyle
+    val userGeminiApiKey: StateFlow<String> = LocalPrefsManager.userGeminiApiKey
+
+    private val _apiKeyVerifyState = MutableStateFlow<UiState<String>?>(null)
+    val apiKeyVerifyState: StateFlow<UiState<String>?> = _apiKeyVerifyState.asStateFlow()
+
+    private val _optimisticEnv = MutableStateFlow<String?>(null)
+    private val _optimisticLang = MutableStateFlow<String?>(null)
+    private val _optimisticDarkMode = MutableStateFlow<Boolean?>(null)
+    private var activeAiJob: Job? = null
+    private var activeExplainJob: Job? = null
+
+    private data class UiOverrides(
+        val envCode: String?,
+        val langCode: String?,
+        val darkMode: Boolean?
+    )
 
     private val profileFlow = repo.observeUserProfile(currentUserId)
     private val langProgressFlow = repo.observeLanguageProgress(currentUserId)
     private val vocabProgressFlow = repo.observeVocabProgress(currentUserId)
-    private val certsFlow = repo.observeCertificates(currentUserId)
     private val leaderboardFlow = repo.observeLeaderboard(currentUserId)
     private val offlinePacksFlow = repo.observeOfflinePacks()
 
-    // Combine core flows safely with two-tier CancellationException unwrapping
+    private val activeLangCodeFlow = combine(profileFlow, _optimisticLang) { prof, optLang ->
+        optLang ?: prof?.activeLanguage ?: TargetLanguage.EN.code
+    }.distinctUntilChanged()
+
+    private val dailyTrendFlow = activeLangCodeFlow.flatMapLatest { langCode ->
+        repo.observeDailyActivity(currentUserId, langCode)
+    }
+
+    private val unitMasteryFlow = activeLangCodeFlow.flatMapLatest { langCode ->
+        repo.observeUnitMastery(currentUserId, langCode)
+    }
+
+    private val overridesFlow = combine(
+        _optimisticEnv,
+        _optimisticLang,
+        _optimisticDarkMode
+    ) { env, lang, dark ->
+        UiOverrides(env, lang, dark)
+    }
+
     val dashboardState: StateFlow<UiState<DashboardUiModel>> = combine(
         profileFlow,
         langProgressFlow,
         vocabProgressFlow,
-        certsFlow,
-        leaderboardFlow
-    ) { profile, langList, vocabDocs, certs, lb ->
-        val effectiveProfile = profile ?: UserProfileDoc(userId = currentUserId)
+        leaderboardFlow,
+        offlinePacksFlow
+    ) { profile, langList, vocabDocs, lb, packs ->
+        val rawProfile = profile ?: UserProfileDoc(userId = currentUserId)
+        DashboardUiModel(
+            profile = rawProfile,
+            activeLanguage = TargetLanguage.fromCode(rawProfile.activeLanguage),
+            activeProgress = langList.firstOrNull { it.languageCode == rawProfile.activeLanguage },
+            allProgress = langList,
+            readiness = repo.calculateReadiness(TargetLanguage.fromCode(rawProfile.activeLanguage), null),
+            vocabDeck = vocabDocs.map {
+                VocabItem(
+                    id = it.id,
+                    languageCode = it.languageCode,
+                    foreignText = it.foreignText,
+                    czech = it.czech,
+                    phonetic = it.phonetic,
+                    exampleForeign = it.exampleForeign,
+                    exampleCs = it.exampleCs,
+                    level = CefrLevel.fromCode(it.level),
+                    category = it.category,
+                    colloquial = it.colloquial,
+                    customDeck = it.customDeck,
+                    repetitions = it.repetitions.toInt(),
+                    intervalDays = it.intervalDays.toInt(),
+                    easeFactor = it.easeFactor,
+                    nextReviewMillis = it.nextReviewMillis,
+                    correctCount = it.correctCount.toInt(),
+                    wrongCount = it.wrongCount.toInt()
+                )
+            },
+            offlinePacks = packs,
+            leaderboard = lb,
+            dailyTrend = emptyList(),
+            isLocalMode = currentUserId == LocalPrefsManager.LOCAL_USER_ID
+        )
+    }.combine(dailyTrendFlow) { model, trend ->
+        model.copy(dailyTrend = trend)
+    }.combine(unitMasteryFlow) { model, mastery ->
+        model.copy(unitMastery = mastery)
+    }.combine(overridesFlow) { base, overrides ->
+        val selectedEnvCode = overrides.envCode ?: base.profile.selectedEnvironment
+        val resolvedEnv = StudyEnvironment.fromCode(selectedEnvCode)
+        val effectiveProfile = base.profile.copy(
+            selectedEnvironment = selectedEnvCode,
+            activeLanguage = overrides.langCode ?: base.profile.activeLanguage,
+            darkModeEnabled = overrides.darkMode ?: base.profile.darkModeEnabled,
+            tutorVoiceGender = resolvedEnv.defaultGender.code,
+            tutorAgeGroup = TutorAgeGroup.YOUNG.code
+        )
         val activeLang = TargetLanguage.fromCode(effectiveProfile.activeLanguage)
-        val activeProg = langList.firstOrNull { it.languageCode == activeLang.code }
+        val activeProg = base.allProgress.firstOrNull { it.languageCode == activeLang.code }
         val readiness = repo.calculateReadiness(activeLang, activeProg)
+        val cloudVocabDocs = base.vocabDeck.map {
+            com.example.data.model.VocabProgressDoc(
+                id = it.id,
+                languageCode = it.languageCode,
+                foreignText = it.foreignText,
+                czech = it.czech,
+                phonetic = it.phonetic,
+                exampleForeign = it.exampleForeign,
+                exampleCs = it.exampleCs,
+                level = it.level.code,
+                category = it.category,
+                colloquial = it.colloquial,
+                customDeck = it.customDeck,
+                repetitions = it.repetitions.toLong(),
+                intervalDays = it.intervalDays.toLong(),
+                easeFactor = it.easeFactor,
+                nextReviewMillis = it.nextReviewMillis,
+                correctCount = it.correctCount.toLong(),
+                wrongCount = it.wrongCount.toLong()
+            )
+        }
         val mergedVocab = repo.mergeVocabulary(
             language = activeLang,
-            cloudProgress = vocabDocs,
+            cloudProgress = cloudVocabDocs,
             offlineCache = emptyList(),
-            hobbies = effectiveProfile.hobbies
+            currentLevel = readiness.currentLevel
         )
-        DashboardUiModel(
+        base.copy(
             profile = effectiveProfile,
             activeLanguage = activeLang,
             activeProgress = activeProg,
-            allProgress = langList,
             readiness = readiness,
-            vocabDeck = mergedVocab,
-            offlinePacks = emptyList(),
-            certificates = certs,
-            leaderboard = lb
+            vocabDeck = mergedVocab
         )
-    }.combine(offlinePacksFlow) { model, packs ->
-        model.copy(offlinePacks = packs)
     }.map<DashboardUiModel, UiState<DashboardUiModel>> { model ->
         if (!absenceChecked && model.profile.lastActiveEpochDay > 0L) {
             absenceChecked = true
@@ -155,7 +272,7 @@ class MainViewModel(
         viewModelScope.launch {
             val res = repo.ensureUserInitialized()
             res.onFailure { err ->
-                _statusBanner.value = err.localizedMessage ?: "Synchronizace profilu se nezdařila."
+                _statusBanner.value = err.localizedMessage ?: "Inicializace profilu se nezdařila."
             }
         }
     }
@@ -168,74 +285,184 @@ class MainViewModel(
         _showAbsenceRefresher.value = false
     }
 
-    fun dismissEasterEgg() {
-        _activeEasterEgg.value = null
+    fun setVoiceStyle(context: Context, style: TutorVoiceStyle) {
+        LocalPrefsManager.setVoiceStyle(context, style)
     }
 
-    fun clearIssuedCertificate() {
-        _lastIssuedCertificate.value = null
+    fun setTeachingStyle(context: Context, style: TeachingStyle) {
+        LocalPrefsManager.setTeachingStyle(context, style)
+    }
+
+    fun verifyAndSaveGeminiApiKey(context: Context, rawKey: String) {
+        val trimmed = rawKey.trim()
+        if (trimmed.isBlank()) {
+            _apiKeyVerifyState.value = UiState.Error("Zadej prosím svůj Gemini API klíč.")
+            return
+        }
+        viewModelScope.launch {
+            _apiKeyVerifyState.value = UiState.Loading
+            val res = aiRepo.validateUserApiKey(trimmed)
+            res.onSuccess { msg ->
+                LocalPrefsManager.saveUserGeminiApiKey(context, trimmed)
+                _apiKeyVerifyState.value = UiState.Success(msg)
+                _statusBanner.value = "Gemini API klíč uložen — AI funkce jsou odemčeny."
+            }.onFailure { err ->
+                _apiKeyVerifyState.value = UiState.Error(
+                    err.localizedMessage ?: "API klíč se nepodařilo ověřit."
+                )
+            }
+        }
+    }
+
+    fun clearUserGeminiApiKey(context: Context) {
+        activeAiJob?.cancel()
+        activeExplainJob?.cancel()
+        speechManager.stopSpeaking()
+        _chatMessages.value = emptyList()
+        _aiChatState.value = AiChatState.Idle
+        _activeTutorAction.value = null
+        _activeSpokenMessageId.value = null
+        _adaptiveExplainState.value = null
+        LocalPrefsManager.clearUserGeminiApiKey(context)
+        _apiKeyVerifyState.value = null
+        _statusBanner.value = "Gemini API klíč byl odebrán. AI funkce jsou nyní uzamčeny."
+    }
+
+    fun clearApiKeyVerifyState() {
+        _apiKeyVerifyState.value = null
+    }
+
+    fun saveLessonCheckpoint(
+        context: Context,
+        langCode: String,
+        unitId: String,
+        stageName: String,
+        wordIndex: Int,
+        sentenceIndex: Int
+    ) {
+        LocalPrefsManager.saveLessonCheckpoint(
+            context = context,
+            userId = currentUserId,
+            langCode = langCode,
+            checkpoint = LessonCheckpoint(
+                unitId = unitId,
+                stageName = stageName,
+                wordIndex = wordIndex,
+                sentenceIndex = sentenceIndex
+            )
+        )
+    }
+
+    fun recordLessonOutcome(unit: LessonUnit, mistakesInRun: Int, completed: Boolean) {
+        viewModelScope.launch {
+            repo.recordLessonOutcome(unit, mistakesInRun, completed)
+        }
+    }
+
+    fun requestAlternativeExplanation(
+        language: TargetLanguage,
+        level: CefrLevel,
+        conceptTitle: String,
+        mistakeContext: String,
+        style: TeachingStyle
+    ) {
+        if (!LocalPrefsManager.hasUserGeminiApiKey()) {
+            _adaptiveExplainState.value = UiState.Error(
+                "Pro AI výklad je potřeba zadat vlastní Gemini API klíč v Nastavení."
+            )
+            return
+        }
+        activeExplainJob?.cancel()
+        activeExplainJob = viewModelScope.launch {
+            _adaptiveExplainState.value = UiState.Loading
+            var latestText = ""
+            try {
+                aiRepo.streamAdaptiveExplanation(
+                    language = language,
+                    level = level,
+                    conceptTitle = conceptTitle,
+                    mistakeContext = mistakeContext,
+                    teachingStyle = style
+                ).collect { partial ->
+                    latestText = partial
+                    _adaptiveExplainState.value = UiState.Success(partial)
+                }
+                if (latestText.isBlank()) {
+                    _adaptiveExplainState.value = UiState.Error("Nepodařilo se připravit alternativní výklad.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _adaptiveExplainState.value = UiState.Error(
+                    e.localizedMessage ?: "Alternativní vysvětlení se nepodařilo načíst."
+                )
+            }
+        }
+    }
+
+    fun clearAdaptiveExplanation() {
+        activeExplainJob?.cancel()
+        _adaptiveExplainState.value = null
     }
 
     fun switchLanguage(language: TargetLanguage) {
+        _optimisticLang.value = language.code
+        activeAiJob?.cancel()
+        _aiChatState.value = AiChatState.Idle
+        _activeSpokenMessageId.value = null
+        _chatMessages.value = emptyList()
+        speechManager.stopSpeaking()
         viewModelScope.launch {
             repo.updateProfileFields(mapOf("activeLanguage" to language.code))
                 .onFailure { _statusBanner.value = it.localizedMessage }
-            _chatMessages.value = emptyList()
         }
     }
 
     fun switchEnvironment(env: StudyEnvironment) {
-        viewModelScope.launch {
-            repo.updateProfileFields(mapOf("selectedEnvironment" to env.code))
-                .onFailure { _statusBanner.value = it.localizedMessage }
+        _optimisticEnv.value = env.code
+        activeAiJob?.cancel()
+        _aiChatState.value = AiChatState.Idle
+        _activeTutorAction.value = null
+        _activeSpokenMessageId.value = null
+        speechManager.stopSpeaking()
+        if (_chatMessages.value.none { it.fromUser }) {
+            _chatMessages.value = emptyList()
         }
-    }
-
-    fun updateTutorPersona(gender: TutorVoiceGender, age: TutorAgeGroup) {
         viewModelScope.launch {
             repo.updateProfileFields(
                 mapOf(
-                    "tutorVoiceGender" to gender.code,
-                    "tutorAgeGroup" to age.code
+                    "selectedEnvironment" to env.code,
+                    "tutorVoiceGender" to env.defaultGender.code,
+                    "tutorAgeGroup" to TutorAgeGroup.YOUNG.code
                 )
             ).onFailure { _statusBanner.value = it.localizedMessage }
         }
     }
 
+    fun triggerCharacterAction(env: StudyEnvironment, soundEnabled: Boolean) {
+        val action = TutorAction.randomForEnvironment(env)
+        _activeTutorAction.value = action
+        speechManager.playCharacterActionSound(action.code, soundEnabled)
+    }
+
+    fun clearTutorAction() {
+        _activeTutorAction.value = null
+    }
+
     fun updateSettingsToggle(field: String, value: Boolean) {
+        if (field == "darkModeEnabled") {
+            _optimisticDarkMode.value = value
+        }
         viewModelScope.launch {
             repo.updateProfileFields(mapOf(field to value))
                 .onFailure { _statusBanner.value = it.localizedMessage }
         }
     }
 
-    fun saveHobbiesOnboarding(hobbies: List<String>) {
-        viewModelScope.launch {
-            repo.updateProfileFields(
-                mapOf(
-                    "hobbies" to hobbies.take(12),
-                    "onboardingCompleted" to true
-                )
-            ).onFailure { _statusBanner.value = it.localizedMessage }
-        }
-    }
-
     fun reviewVocabCard(item: VocabItem, quality: Int, model: DashboardUiModel) {
         val isCorrect = quality >= 3
         val soundOn = model.profile.soundEffectsEnabled
-        val humorOn = model.profile.humorEnabled
-
-        if (isCorrect) {
-            speechManager.playEffect(SoundEffect.SUCCESS, soundOn)
-            if (humorOn && item.easterEggTrigger != null) {
-                triggerEasterEgg(item.easterEggTrigger, item.languageCode, soundOn)
-            }
-        } else {
-            speechManager.playEffect(SoundEffect.ERROR_BOING, soundOn)
-            if (humorOn) {
-                triggerFunnyMistake(item.languageCode)
-            }
-        }
+        speechManager.playEffect(if (isCorrect) SoundEffect.SUCCESS else SoundEffect.ERROR_BOING, soundOn)
 
         viewModelScope.launch {
             repo.recordCardReview(
@@ -254,23 +481,10 @@ class MainViewModel(
         speakingDelta: Long = 0L,
         isCorrect: Boolean,
         isDailyChallenge: Boolean = false,
-        easterEggOnSuccess: EasterEggType? = null,
         model: DashboardUiModel
     ) {
         val soundOn = model.profile.soundEffectsEnabled
-        val humorOn = model.profile.humorEnabled
-
-        if (isCorrect) {
-            speechManager.playEffect(SoundEffect.SUCCESS, soundOn)
-            if (humorOn && easterEggOnSuccess != null) {
-                triggerEasterEgg(easterEggOnSuccess, model.activeLanguage.code, soundOn)
-            }
-        } else {
-            speechManager.playEffect(SoundEffect.ERROR_BOING, soundOn)
-            if (humorOn) {
-                triggerFunnyMistake(model.activeLanguage.code)
-            }
-        }
+        speechManager.playEffect(if (isCorrect) SoundEffect.SUCCESS else SoundEffect.ERROR_BOING, soundOn)
 
         viewModelScope.launch {
             repo.recordSkillPractice(
@@ -284,69 +498,6 @@ class MainViewModel(
                 globalXp = model.profile.xp
             ).onFailure { _statusBanner.value = it.localizedMessage }
         }
-    }
-
-    fun triggerEasterEgg(type: EasterEggType, langCode: String, soundOn: Boolean) {
-        val comment = when (type) {
-            EasterEggType.CRACK -> when (langCode) {
-                "DE" -> "Oops! Ein kleiner Riss im Display – aber dein Kopf bleibt heil!"
-                "ES" -> "¡Ups! ¡Una grieta en la pantalla! Menos mal que es de broma."
-                "FR" -> "Aïe ! Une fissure sur l'écran ! Heureusement c'est virtuel."
-                "IT" -> "Ops! Una crepa sullo schermo! Meno male che è uno scherzo."
-                else -> "Whoa! Looks like you cracked that word—and the screen!"
-            }
-            EasterEggType.EXPLOSION -> when (langCode) {
-                "DE" -> "KABUMM! Dein Wortschatz ist gerade explodiert!"
-                "ES" -> "¡BUM! ¡Tu vocabulario acaba de explotar de energía!"
-                "FR" -> "BOUM ! Ton vocabulaire vient d'exploser !"
-                "IT" -> "BOOM! Il tuo vocabolario è appena esploso!"
-                else -> "KABOOM! Mind blown—that translation was pure dynamite!"
-            }
-            EasterEggType.MUSHROOM -> when (langCode) {
-                "DE" -> "Plopp! Frische Pilze direkt aus dem Wald!"
-                "ES" -> "¡Boing! ¡Setas frescas saltando por la pantalla!"
-                "FR" -> "Pop ! Des champignons tout frais qui sautent !"
-                "IT" -> "Pop! Funghi freschi direttamente sullo schermo!"
-                else -> "Boing! Fresh mushrooms popping up—keep growing your skills!"
-            }
-            EasterEggType.FUNNY_MISTAKE -> ""
-        }
-        when (type) {
-            EasterEggType.CRACK -> speechManager.playEffect(SoundEffect.CRACK, soundOn)
-            EasterEggType.EXPLOSION -> speechManager.playEffect(SoundEffect.EXPLOSION, soundOn)
-            EasterEggType.MUSHROOM -> speechManager.playEffect(SoundEffect.MUSHROOM_POP, soundOn)
-            EasterEggType.FUNNY_MISTAKE -> {}
-        }
-        _activeEasterEgg.value = EasterEggEvent(type = type, comment = comment)
-    }
-
-    private fun triggerFunnyMistake(langCode: String) {
-        val quips = when (langCode) {
-            "DE" -> listOf(
-                "Hoppla! Nicht ganz, aber selbst Goethe musste mal raten!",
-                "Autsch! Das Wort hat sich kurz versteckt – versuch's nochmal!"
-            )
-            "ES" -> listOf(
-                "¡Ay caramba! Casi lo tienes, ¡inténtalo otra vez!",
-                "¡Ups! Esa palabra se fue de siesta."
-            )
-            "FR" -> listOf(
-                "Ouh là là ! Pas tout à fait, mais c'est en forgeant qu'on devient forgeron !",
-                "Zut alors ! Le mot s'est échappé, rattrape-le !"
-            )
-            "IT" -> listOf(
-                "Mamma mia! Ci sei quasi, riprova con calma!",
-                "Ops! Questa parola è scappata a prendere un espresso."
-            )
-            else -> listOf(
-                "Whoops! Close—even Shakespeare had typos on Mondays!",
-                "Plot twist! That wasn't it, give it another shot!"
-            )
-        }
-        _activeEasterEgg.value = EasterEggEvent(
-            type = EasterEggType.FUNNY_MISTAKE,
-            comment = quips.random()
-        )
     }
 
     fun importCustomList(rawText: String, model: DashboardUiModel) {
@@ -384,17 +535,63 @@ class MainViewModel(
     fun completeLevelExam(scorePercent: Int, model: DashboardUiModel) {
         val currentLevel = CefrLevel.fromCode(model.activeProgress?.currentLevel)
         viewModelScope.launch {
-            repo.completeLevelExamAndIssueCertificate(
+            repo.completeLevelExam(
                 language = model.activeLanguage,
-                completedLevel = currentLevel,
-                scorePercent = scorePercent,
-                recipientName = model.profile.displayName
-            ).onSuccess { cert ->
+                completedLevel = currentLevel
+            ).onSuccess { nextLevel ->
                 speechManager.playEffect(SoundEffect.LEVEL_UP, model.profile.soundEffectsEnabled)
-                _lastIssuedCertificate.value = cert
+                _statusBanner.value = if (nextLevel != currentLevel) {
+                    "Gratulujeme ($scorePercent %)! Postupuješ na úroveň ${nextLevel.code} (${model.activeLanguage.czechName})."
+                } else {
+                    "Mistrovství! Zkouška ${currentLevel.code} (${model.activeLanguage.czechName}) splněna na $scorePercent %."
+                }
             }.onFailure {
-                _statusBanner.value = it.localizedMessage ?: "Vystavení certifikátu selhalo."
+                _statusBanner.value = it.localizedMessage ?: "Uložení výsledku zkoušky selhalo."
             }
+        }
+    }
+
+    fun completePlacementTest(context: Context, evaluatedLevel: CefrLevel, model: DashboardUiModel) {
+        LocalPrefsManager.setPlacementCompleted(context, currentUserId, model.activeLanguage.code)
+        viewModelScope.launch {
+            repo.applyPlacementResult(model.activeLanguage, evaluatedLevel)
+                .onSuccess { lvl ->
+                    _statusBanner.value = if (lvl == CefrLevel.A1) {
+                        "Začínáš od základů A1 (${model.activeLanguage.czechName})."
+                    } else {
+                        "Rozřazení dokončeno: startuješ na úrovni ${lvl.code}. Přeskočené lekce najdeš v Opakování."
+                    }
+                }
+                .onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Uložení výsledku rozřazovacího testu selhalo."
+                }
+        }
+    }
+
+    fun resetAllProgress(context: Context) {
+        activeAiJob?.cancel()
+        activeExplainJob?.cancel()
+        speechManager.stopSpeaking()
+        _chatMessages.value = emptyList()
+        _aiChatState.value = AiChatState.Idle
+        _activeTutorAction.value = null
+        _activeSpokenMessageId.value = null
+        _adaptiveExplainState.value = null
+        _showAbsenceRefresher.value = false
+        _optimisticLang.value = TargetLanguage.EN.code
+        absenceChecked = false
+        LocalPrefsManager.clearPlacementsForUser(context, currentUserId)
+
+        viewModelScope.launch {
+            repo.resetAllProgress()
+                .onSuccess {
+                    _optimisticLang.value = null
+                    _statusBanner.value = "Veškerý postup byl vymazán. Začínáš znovu od nuly (A1)."
+                }
+                .onFailure { err ->
+                    _optimisticLang.value = null
+                    _statusBanner.value = err.localizedMessage ?: "Vymazání postupu se nezdařilo."
+                }
         }
     }
 
@@ -403,9 +600,16 @@ class MainViewModel(
         model: DashboardUiModel,
         speakReply: Boolean = true
     ) {
+        if (!LocalPrefsManager.hasUserGeminiApiKey()) {
+            _aiChatState.value = AiChatState.Error(
+                "AI Tutor vyžaduje vlastní Gemini API klíč. Zadej ho v Nastavení."
+            )
+            return
+        }
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
 
+        speechManager.clearSpeechError()
         val userMsg = ChatMessage(
             id = UUID.randomUUID().toString(),
             fromUser = true,
@@ -415,12 +619,14 @@ class MainViewModel(
         _chatMessages.value = historyBefore + userMsg
 
         val env = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
-        val gender = TutorVoiceGender.fromCode(model.profile.tutorVoiceGender)
-        val age = TutorAgeGroup.fromCode(model.profile.tutorAgeGroup)
+        val gender = env.defaultGender
+        val age = TutorAgeGroup.YOUNG
+        val style = LocalPrefsManager.voiceStyle.value
         val level = CefrLevel.fromCode(model.activeProgress?.currentLevel)
         val diff = model.activeProgress?.adaptiveDifficulty ?: 1.0
 
-        viewModelScope.launch {
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
             _aiChatState.value = AiChatState.Streaming("")
             var finalReply = ""
             try {
@@ -432,33 +638,47 @@ class MainViewModel(
                     environment = env,
                     voiceGender = gender,
                     ageGroup = age,
-                    hobbies = model.profile.hobbies,
-                    humorEnabled = model.profile.humorEnabled,
+                    voiceStyle = style,
                     adaptiveDifficulty = diff
                 ).collect { partial ->
                     finalReply = partial
                     _aiChatState.value = AiChatState.Streaming(partial)
                 }
 
+                val parsed = parseTutorReply(finalReply)
+                val resolvedAction = parsed.action
+
                 val tutorMsg = ChatMessage(
                     id = UUID.randomUUID().toString(),
                     fromUser = false,
-                    text = finalReply
+                    text = parsed.spokenText.ifBlank { finalReply },
+                    czechTranslation = parsed.czechTranslation,
+                    czechHint = parsed.czechHint,
+                    action = resolvedAction
                 )
+
+                if (speakReply && tutorMsg.text.isNotBlank()) {
+                    _activeSpokenMessageId.value = tutorMsg.id
+                    speechManager.speak(
+                        text = tutorMsg.text,
+                        language = model.activeLanguage,
+                        voiceGender = gender,
+                        ageGroup = age,
+                        environment = env,
+                        voiceStyle = style
+                    )
+                } else {
+                    _activeSpokenMessageId.value = null
+                }
+
                 _chatMessages.value = _chatMessages.value + tutorMsg
                 _aiChatState.value = AiChatState.Idle
 
-                if (speakReply && finalReply.isNotBlank()) {
-                    val spokenPart = finalReply.substringBefore("[Tip CZ:").trim()
-                    speechManager.speak(
-                        text = spokenPart,
-                        language = model.activeLanguage,
-                        voiceGender = gender,
-                        ageGroup = age
-                    )
+                if (resolvedAction != null) {
+                    _activeTutorAction.value = resolvedAction
+                    speechManager.playCharacterActionSound(resolvedAction.code, model.profile.soundEffectsEnabled)
                 }
 
-                // Reward speaking/conversation XP
                 repo.recordSkillPractice(
                     languageCode = model.activeLanguage.code,
                     topic = null,
@@ -469,12 +689,88 @@ class MainViewModel(
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI Tutor timeout", e)
-                _aiChatState.value = AiChatState.Error("AI tutor neodpověděl včas (timeout 60s). Zkus to znovu.")
+                _aiChatState.value = AiChatState.Error("AI tutor neodpověděl včas. Zkus to prosím znovu.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI Tutor error", e)
                 _aiChatState.value = AiChatState.Error(e.localizedMessage ?: "AI konverzace selhala.")
+            }
+        }
+    }
+
+    fun requestProactiveTutorTopic(
+        model: DashboardUiModel,
+        speakReply: Boolean = true
+    ) {
+        if (!LocalPrefsManager.hasUserGeminiApiKey()) return
+        if (_aiChatState.value is AiChatState.Streaming) return
+        val env = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
+        val gender = env.defaultGender
+        val age = TutorAgeGroup.YOUNG
+        val style = LocalPrefsManager.voiceStyle.value
+        val level = CefrLevel.fromCode(model.activeProgress?.currentLevel)
+        val diff = model.activeProgress?.adaptiveDifficulty ?: 1.0
+        val isGreetingStart = _chatMessages.value.isEmpty()
+
+        activeAiJob?.cancel()
+        activeAiJob = viewModelScope.launch {
+            _aiChatState.value = AiChatState.Streaming("")
+            var starterText = ""
+            try {
+                aiRepo.streamProactiveStarter(
+                    language = model.activeLanguage,
+                    level = level,
+                    environment = env,
+                    voiceGender = gender,
+                    ageGroup = age,
+                    voiceStyle = style,
+                    adaptiveDifficulty = diff,
+                    isGreetingStart = isGreetingStart
+                ).collect { partial ->
+                    starterText = partial
+                    _aiChatState.value = AiChatState.Streaming(partial)
+                }
+
+                val parsed = parseTutorReply(starterText)
+                val resolvedAction = if (isGreetingStart) null else parsed.action
+                val tutorMsg = ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    fromUser = false,
+                    text = parsed.spokenText.ifBlank { starterText },
+                    czechTranslation = parsed.czechTranslation,
+                    czechHint = parsed.czechHint,
+                    action = resolvedAction
+                )
+
+                if (speakReply && tutorMsg.text.isNotBlank()) {
+                    _activeSpokenMessageId.value = tutorMsg.id
+                    speechManager.speak(
+                        text = tutorMsg.text,
+                        language = model.activeLanguage,
+                        voiceGender = gender,
+                        ageGroup = age,
+                        environment = env,
+                        voiceStyle = style
+                    )
+                } else {
+                    _activeSpokenMessageId.value = null
+                }
+
+                _chatMessages.value = _chatMessages.value + tutorMsg
+                _aiChatState.value = AiChatState.Idle
+                if (resolvedAction != null) {
+                    _activeTutorAction.value = resolvedAction
+                    speechManager.playCharacterActionSound(resolvedAction.code, model.profile.soundEffectsEnabled)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI Tutor proactive topic timeout", e)
+                _aiChatState.value = AiChatState.Error("AI tutor neodpověděl včas. Zkus klepnout na Znovu.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Tutor proactive topic error", e)
+                _aiChatState.value = AiChatState.Error(e.localizedMessage ?: "Nepodařilo se vygenerovat úvodní zprávu.")
             }
         }
     }

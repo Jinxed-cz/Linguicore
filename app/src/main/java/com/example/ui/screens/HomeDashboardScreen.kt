@@ -1,12 +1,18 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,34 +25,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.filled.TheaterComedy
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,44 +66,97 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.local.OfflinePackEntity
-import com.example.data.model.CefrLevel
+import com.example.core.LessonCheckpoint
 import com.example.data.model.LearningMode
 import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
+import com.example.data.seed.CurriculumPart1
 import com.example.ui.DashboardUiModel
+import com.example.ui.components.PebbleCardShape
 import com.example.ui.components.ReadinessRing
+import com.example.ui.components.SoftOrganicShape
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.EmeraldSuccess
-import java.util.Locale
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeDashboardScreen(
     model: DashboardUiModel,
+    savedCheckpoint: LessonCheckpoint? = null,
+    hasApiKey: Boolean = true,
     onSelectLanguage: (TargetLanguage) -> Unit,
     onSelectEnvironment: (StudyEnvironment) -> Unit,
     onOpenLearningMode: (LearningMode) -> Unit,
+    onOpenUnit: (String) -> Unit,
     onOpenAiTutor: () -> Unit,
     onOpenExam: () -> Unit,
-    onDownloadPack: (TargetLanguage, CefrLevel) -> Unit,
-    onRemovePack: (OfflinePackEntity) -> Unit
+    onOpenStats: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var langMenuExpanded by remember { mutableStateOf(false) }
+    var showRequirementsSheet by remember { mutableStateOf(false) }
+    var showPathSheet by remember { mutableStateOf(false) }
+
     val currentEnv = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
     val currentLevel = model.readiness.currentLevel
+    val units = remember(model.activeLanguage.code) {
+        CurriculumPart1.lessonUnitsForLanguage(model.activeLanguage.code)
+    }
+    val masteryByUnit = remember(model.unitMastery) {
+        model.unitMastery.associateBy { it.unitId }
+    }
+    val hasStartedLearning = remember(model.unitMastery, model.activeProgress, savedCheckpoint) {
+        model.unitMastery.any { it.completedCount > 0 || it.mistakeCount > 0 } ||
+            (model.activeProgress?.xp ?: 0L) > 0L ||
+            (savedCheckpoint != null && (savedCheckpoint.wordIndex > 0 || savedCheckpoint.sentenceIndex > 0 || savedCheckpoint.stageName != "INTRO_WORDS"))
+    }
+    val nextRecommendedUnit = remember(units, masteryByUnit, currentLevel.code, savedCheckpoint?.unitId) {
+        val resumedUnit = savedCheckpoint?.unitId?.let { id -> units.firstOrNull { it.id == id } }
+        resumedUnit
+            ?: units.firstOrNull { (masteryByUnit[it.id]?.mistakeCount ?: 0) > 0 }
+            ?: units.firstOrNull {
+                it.level.ordinal >= currentLevel.ordinal && (masteryByUnit[it.id]?.completedCount ?: 0) == 0
+            }
+            ?: units.firstOrNull { (masteryByUnit[it.id]?.completedCount ?: 0) == 0 }
+            ?: units.firstOrNull()
+    }
+    val prog = model.activeProgress
+    val grammarAvg = if (prog != null) {
+        ((prog.grammarTenseScore + prog.grammarArticlesScore + prog.grammarPrepositionsScore +
+            prog.grammarConditionalsScore + prog.grammarPhrasalScore) / 5.0).roundToInt()
+    } else 0
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Header with Language Switcher Menu & Streak/XP
-        item {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val extremeTinyHeight = maxHeight < 500.dp
+        val compactHeight = maxHeight < 650.dp
+        val baseModifier = if (extremeTinyHeight) {
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        } else {
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        }
+
+        Column(
+            modifier = baseModifier,
+            verticalArrangement = if (extremeTinyHeight) Arrangement.spacedBy(10.dp) else Arrangement.SpaceBetween
+        ) {
+            // 1. Clean Top Header: Language switcher on left + Streak, XP, Stats & Settings on right (no redundant 3-dots menu)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -100,31 +165,31 @@ fun HomeDashboardScreen(
                 Box {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .clickable { langMenuExpanded = true }
                             .testTag("language_selector_menu")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(text = model.activeLanguage.flag, style = MaterialTheme.typography.titleLarge)
+                            Text(text = model.activeLanguage.flag, style = MaterialTheme.typography.titleMedium)
                             Column {
                                 Text(
                                     text = model.activeLanguage.czechName,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Úroveň ${currentLevel.code} • Změnit jazyk",
+                                    text = "Úroveň ${currentLevel.code}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Vybrat jazyk")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Vybrat jazyk", modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -161,7 +226,10 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     StatBadge(
                         icon = Icons.Filled.LocalFireDepartment,
                         value = "${model.profile.streakDays}d",
@@ -172,26 +240,49 @@ fun HomeDashboardScreen(
                         value = "${model.profile.xp}",
                         tint = MaterialTheme.colorScheme.primary
                     )
+                    IconButton(
+                        onClick = onOpenStats,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("home_open_stats_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BarChart,
+                            contentDescription = "Pokrok a statistiky",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("home_open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "Profil a nastavení",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-        }
 
-        // CEFR Readiness & What's Missing for Next Level
-        item {
+            // 2. Clean Readiness Card: Level summary + 4 compact skill bars
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(24.dp),
-                tonalElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                shape = SoftOrganicShape,
+                tonalElevation = 2.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(if (compactHeight) 11.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ReadinessRing(
                             percent = model.readiness.overallPercent,
@@ -199,49 +290,36 @@ fun HomeDashboardScreen(
                         )
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "${model.activeLanguage.czechName}: ${currentLevel.czechTitle}",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                text = "${currentLevel.code} • ${currentLevel.czechTitle}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            val diff = model.activeProgress?.adaptiveDifficulty ?: 1.0
                             Text(
-                                text = "Adaptivní obtížnost: ${String.format(Locale.US, "%.2fx", diff)} • ${model.activeProgress?.wordsMastered ?: 0} slov",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = currentLevel.realWorldExamCs,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            if (model.readiness.nextLevel != null) {
-                                Text(
-                                    text = "Cíl: ${currentLevel.code} → ${model.readiness.nextLevel.code}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-
-                    if (model.readiness.missingRequirementsCs.isNotEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Co ještě chybí na další úroveň:",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = AmberGold
-                                )
-                                model.readiness.missingRequirementsCs.forEach { req ->
+                            if (model.readiness.missingRequirementsCs.isNotEmpty()) {
+                                Surface(
+                                    color = AmberGold.copy(alpha = 0.14f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clickable { showRequirementsSheet = true }
+                                ) {
                                     Text(
-                                        text = "• $req",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "Požadavky ke zkoušce (${model.readiness.missingRequirementsCs.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AmberGold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                     )
                                 }
                             }
@@ -250,250 +328,424 @@ fun HomeDashboardScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { onOpenLearningMode(LearningMode.FLASHCARDS) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("quick_start_srs_button")
-                        ) {
-                            Text("Opakovat slovíčka")
-                        }
-                        FilledTonalButton(
-                            onClick = onOpenExam,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("level_exam_button")
-                        ) {
-                            Icon(Icons.Filled.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Zkouška ${currentLevel.code}")
-                        }
+                        MiniSkillMeter("Slovní zásoba", (prog?.vocabScore ?: 0L).toInt(), Modifier.weight(1f))
+                        MiniSkillMeter("Gramatika", grammarAvg, Modifier.weight(1f))
                     }
-                }
-            }
-        }
-
-        // Switchable Learning Modes
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Vyber si formu výuky",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    maxItemsInEachRow = 3
-                ) {
-                    ModeTile(Icons.Filled.Style, "Kartičky SRS", Modifier.weight(1f)) {
-                        onOpenLearningMode(LearningMode.FLASHCARDS)
-                    }
-                    ModeTile(Icons.Filled.Quiz, "Kvíz", Modifier.weight(1f)) {
-                        onOpenLearningMode(LearningMode.QUIZ)
-                    }
-                    ModeTile(Icons.Filled.Headphones, "Poslech", Modifier.weight(1f)) {
-                        onOpenLearningMode(LearningMode.LISTENING)
-                    }
-                    ModeTile(Icons.AutoMirrored.Filled.MenuBook, "Gramatika", Modifier.weight(1f)) {
-                        onOpenLearningMode(LearningMode.GRAMMAR)
-                    }
-                    ModeTile(Icons.Filled.GraphicEq, "Výslovnost", Modifier.weight(1f)) {
-                        onOpenLearningMode(LearningMode.PRONUNCIATION)
-                    }
-                    ModeTile(Icons.Filled.TheaterComedy, "Dialogy", Modifier.weight(1f)) {
-                        onOpenLearningMode(LearningMode.DIALOGUE)
-                    }
-                }
-            }
-        }
-
-        // AI Tutor & Environment Quick Picker
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "AI Konverzace • ${currentEnv.tutorName}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = currentEnv.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Button(
-                            onClick = onOpenAiTutor,
-                            modifier = Modifier.testTag("open_ai_tutor_button")
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Mluvit")
-                        }
-                    }
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(StudyEnvironment.entries) { env ->
-                            val selected = env == currentEnv
-                            Surface(
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.clickable { onSelectEnvironment(env) }
-                            ) {
-                                Text(
-                                    text = env.czechTitle,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
+                        MiniSkillMeter("Poslech", (prog?.listeningScore ?: 0L).toInt(), Modifier.weight(1f))
+                        MiniSkillMeter("Mluvení", (prog?.speakingScore ?: 0L).toInt(), Modifier.weight(1f))
                     }
                 }
             }
-        }
 
-        // Offline Travel Packs
-        item {
+            // 3. Prominent Learning Hero Card: "Zahájit výuku" on start, "Pokračovat" later
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(20.dp),
-                tonalElevation = 2.dp,
+                shape = PebbleCardShape,
+                tonalElevation = 4.dp,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(if (compactHeight) 12.dp else 15.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactHeight) 8.dp else 10.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            shape = CircleShape
                         ) {
-                            Icon(Icons.Filled.School, contentDescription = null, tint = EmeraldSuccess)
                             Text(
-                                text = "Offline lekce na cesty",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                text = if (!hasStartedLearning) {
+                                    "První krok • ${currentLevel.code}"
+                                } else {
+                                    "Navazující krok • Lekce ${nextRecommendedUnit?.lessonNumber ?: 1}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
-                        val packId = "${model.activeLanguage.code}_${currentLevel.code}"
-                        val isDownloaded = model.offlinePacks.any { it.packId == packId }
-                        if (!isDownloaded) {
-                            OutlinedButton(
-                                onClick = { onDownloadPack(model.activeLanguage, currentLevel) },
-                                modifier = Modifier.testTag("download_offline_pack_button")
-                            ) {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Stáhnout ${model.activeLanguage.code} ${currentLevel.code}")
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Staženo", style = MaterialTheme.typography.labelLarge, color = EmeraldSuccess)
-                            }
+                        TextButton(
+                            onClick = { showPathSheet = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Celá stezka", maxLines = 1)
                         }
                     }
 
-                    if (model.offlinePacks.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Stáhni si balíček pro aktuální jazyk a úroveň, aby ses mohl učit i v letadle nebo bez signálu.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = nextRecommendedUnit?.titleCs ?: "Plynulá stezka A1–C2",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    } else {
-                        model.offlinePacks.forEach { pack ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${pack.titleCs} (${pack.wordCount} slovíček)",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                IconButton(onClick = { onRemovePack(pack) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Odebrat offline balíček")
+                        Text(
+                            text = if (!hasStartedLearning) {
+                                "Začni od úplných základů — slovíčka, poslech i výklad přehledně krok za krokem."
+                            } else {
+                                nextRecommendedUnit?.subtitleCs ?: "Pokračuj přesně tam, kde jsi přestal."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // High-contrast Primary CTA Button
+                    Button(
+                        onClick = {
+                            if (nextRecommendedUnit != null) {
+                                onOpenUnit(nextRecommendedUnit.id)
+                            } else {
+                                onOpenLearningMode(LearningMode.GUIDED)
+                            }
+                        },
+                        shape = CircleShape,
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp, pressedElevation = 1.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("quick_start_srs_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (!hasStartedLearning) {
+                                "Zahájit výuku"
+                            } else {
+                                nextRecommendedUnit?.let { "Pokračovat: L${it.lessonNumber}" } ?: "Pokračovat ve výuce"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenExam,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(40.dp)
+                                .testTag("level_exam_button")
+                        ) {
+                            Icon(Icons.Filled.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Zkouška ${currentLevel.code}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val quickModes = listOf(
+                                LearningMode.FLASHCARDS,
+                                LearningMode.QUIZ,
+                                LearningMode.LISTENING,
+                                LearningMode.GRAMMAR,
+                                LearningMode.PRONUNCIATION,
+                                LearningMode.DIALOGUE
+                            )
+                            items(quickModes) { mode ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                    shape = CircleShape,
+                                    modifier = Modifier.clickable { onOpenLearningMode(mode) }
+                                ) {
+                                    Text(
+                                        text = mode.czechTitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+
+            // 4. Clean AI Tutor Footer Card
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = SoftOrganicShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(if (compactHeight) 10.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (currentEnv.avatarRes != null) {
+                            Image(
+                                painter = painterResource(id = currentEnv.avatarRes),
+                                contentDescription = currentEnv.tutorName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "AI Tutor • ${currentEnv.tutorName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (hasApiKey) {
+                                    "Hlasová i Live konverzace (${model.activeLanguage.czechName})"
+                                } else {
+                                    "Zamčeno — vyžaduje vlastní API klíč v menu"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = if (hasApiKey) onOpenAiTutor else onOpenSettings,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("open_ai_tutor_button")
+                        ) {
+                            Icon(
+                                imageVector = if (hasApiKey) Icons.Filled.AutoAwesome else Icons.Filled.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (hasApiKey) "Mluvit" else "Nastavit", maxLines = 1)
+                        }
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(StudyEnvironment.entries) { env ->
+                            val selected = env == currentEnv
+                            Surface(
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clickable { onSelectEnvironment(env) }
+                                    .testTag("home_select_tutor_${env.code.lowercase()}")
+                            ) {
+                                Text(
+                                    text = env.shortName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRequirementsSheet) {
+        ModalBottomSheet(onDismissRequest = { showRequirementsSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Verified, contentDescription = null, tint = AmberGold)
+                    Text(
+                        text = "Požadavky ke zkoušce ${currentLevel.code}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                model.readiness.missingRequirementsCs.forEach { req ->
+                    Text("• $req", style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showPathSheet) {
+        ModalBottomSheet(onDismissRequest = { showPathSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Vzdělávací stezka A1 → C2 (${model.activeLanguage.czechName})",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(units, key = { it.id }) { unit ->
+                        val mastery = masteryByUnit[unit.id]
+                        val completed = (mastery?.completedCount ?: 0) > 0
+                        val mistakes = mastery?.mistakeCount ?: 0
+                        Surface(
+                            color = if (unit.id == nextRecommendedUnit?.id) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showPathSheet = false
+                                    onOpenUnit(unit.id)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                when {
+                                    mistakes > 0 -> Icon(Icons.Filled.Replay, contentDescription = null, tint = AmberGold)
+                                    completed -> Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = EmeraldSuccess)
+                                    else -> Text(
+                                        text = unit.level.code,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(unit.titleCs, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = unit.subtitleCs,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun StatBadge(icon: ImageVector, value: String, tint: androidx.compose.ui.graphics.Color) {
+private fun MiniSkillMeter(label: String, score: Int, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${score.coerceIn(0, 100)} %",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            LinearProgressIndicator(
+                progress = { (score / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp),
+                strokeCap = StrokeCap.Round,
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatBadge(icon: ImageVector, value: String, tint: Color) {
+    val pulse = rememberInfiniteTransition(label = "badge_pulse").animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "icon_pulse"
+    )
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         tonalElevation = 2.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-            Text(text = value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun ModeTile(
-    icon: ImageVector,
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        tonalElevation = 2.dp,
-        modifier = modifier
-            .height(84.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier
+                    .size(15.dp)
+                    .graphicsLayer {
+                        scaleX = pulse.value
+                        scaleY = pulse.value
+                    }
             )
+            Text(text = value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         }
     }
 }

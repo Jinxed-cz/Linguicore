@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Linguicore"
+rootProject.name = "LinguiCore"
 
 include(":app")

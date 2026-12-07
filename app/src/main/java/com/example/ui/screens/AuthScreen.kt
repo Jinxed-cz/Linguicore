@@ -15,18 +15,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +56,8 @@ import com.example.data.model.TargetLanguage
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueLocal: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -71,6 +77,7 @@ fun AuthScreen(
                 )
             )
             .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -79,7 +86,7 @@ fun AuthScreen(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -87,9 +94,9 @@ fun AuthScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
             ) {
                 Text(
-                    text = "LINGUICORE • A1 → C1",
+                    text = "LinguiCore • A1 → C1",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -102,7 +109,7 @@ fun AuthScreen(
             )
 
             Text(
-                text = "Rozložené opakování, konverzační AI tutor v tematických světech, offline balíčky na cesty a vlastní hodnocení pro každý jazyk.",
+                text = "Lekce od úplných základů, spojovačky, srozumitelná gramatika, přirozená AI konverzace a vlastní hodnocení pro každý jazyk.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -130,10 +137,10 @@ fun AuthScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    FeatureRow(Icons.Filled.AutoAwesome, "AI konverzace s volbou hlasu, věku a prostředí")
-                    FeatureRow(Icons.Filled.Headphones, "Trénink výslovnosti, hovorová řeč a dialogy")
-                    FeatureRow(Icons.Filled.OfflinePin, "Offline lekce do kapsy a import vlastních seznamů")
-                    FeatureRow(Icons.Filled.CloudSync, "Synchronizace pokroku a certifikátů přes Google")
+                    FeatureRow(Icons.Filled.AutoAwesome, "AI konverzace s živým přepisem a přirozeným hlasem")
+                    FeatureRow(Icons.Filled.Headphones, "Postupná výuka od slovíček k větám s výkladem gramatiky")
+                    FeatureRow(Icons.Filled.OfflinePin, "Možnost používat aplikaci jen v telefonu bez účtu")
+                    FeatureRow(Icons.Filled.CloudSync, "Volitelná záloha pokroku přes Google účet")
                 }
             }
 
@@ -187,6 +194,28 @@ fun AuthScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onContinueLocal,
+                enabled = !isLoading,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("continue_local_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PhoneAndroid,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Pokračovat bez přihlášení (jen v telefonu)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

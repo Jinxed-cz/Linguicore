@@ -32,7 +32,7 @@ service cloud.firestore {
     }
 
     function isValidLevel(level) {
-      return level in ['A1', 'A2', 'B1', 'B2', 'C1'];
+      return level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
     }
 
     function isValidEnvironment(env) {

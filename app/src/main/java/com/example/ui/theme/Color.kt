@@ -2,32 +2,43 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val MidnightBg = Color(0xFF0A0F1C)
-val MidnightSurface = Color(0xFF121A2C)
-val MidnightSurfaceElevated = Color(0xFF1A243C)
-val MidnightOutline = Color(0xFF283552)
+// Warm Light-Brown / Sand-Linen Light Palette (Default)
+val LightBg = Color(0xFFFAF4EC)
+val LightSurface = Color(0xFFFFFBF5)
+val LightSurfaceVariant = Color(0xFFF1E5D5)
+val LightOutline = Color(0xFFD6C2AA)
+val LightPrimary = Color(0xFF7B4B2A)       // Warm saddle-caramel brown (high contrast with white)
+val LightPrimaryContainer = Color(0xFFEBD7C1) // Soft warm biscuit
+val LightOnPrimaryContainer = Color(0xFF3A1F0D) // Deep espresso ink for icons & text
+val LightTextPrimary = Color(0xFF2B1C12)
+val LightTextSecondary = Color(0xFF6B5444)
 
-val CyanElectric = Color(0xFF38BDF8)
-val CyanMuted = Color(0xFF0E7490)
-val AmberGold = Color(0xFFF59E0B)
-val EmeraldSuccess = Color(0xFF34D399)
-val CoralError = Color(0xFFFB7185)
-val VioletAccent = Color(0xFFA78BFA)
+// Warm Espresso Dark Palette
+val MidnightBg = Color(0xFF19120D)
+val MidnightSurface = Color(0xFF241A13)
+val MidnightSurfaceElevated = Color(0xFF30231B)
+val MidnightOutline = Color(0xFF4B382B)
 
-val TextPrimaryDark = Color(0xFFF1F5F9)
-val TextSecondaryDark = Color(0xFF94A3B8)
+val CyanElectric = Color(0xFFD28B52)
+val CyanMuted = Color(0xFF9C5D2D)
+val AmberGold = Color(0xFFC26D18)
+val EmeraldSuccess = Color(0xFF2E7D5B)
+val CoralError = Color(0xFFC64747)
+val VioletAccent = Color(0xFF8C629C)
 
-// Light mode complementary palette
-val LightBg = Color(0xFFF8FAFC)
-val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFE2E8F0)
-val LightPrimary = Color(0xFF0284C7)
-val LightTextPrimary = Color(0xFF0F172A)
-val LightTextSecondary = Color(0xFF475569)
+val TextPrimaryDark = Color(0xFFF7EFE6)
+val TextSecondaryDark = Color(0xFFC3B09F)
 
-// Study Environment Accent Colors
-val EnvMinimalAccent = Color(0xFF38BDF8)
-val EnvSciFiAccent = Color(0xFF22D3EE)
-val EnvMotorsportAccent = Color(0xFFF97316)
-val EnvKidsAccent = Color(0xFFF472B6)
-val EnvMusicAccent = Color(0xFFC084FC)
+// High-Contrast Study Environment Accent Colors (safe with white text in light mode)
+val EnvMinimalAccent = Color(0xFF7B4B2A)     // Warm Caramel Brown
+val EnvSciFiAccent = Color(0xFF1E6E78)       // Deep Slate Teal
+val EnvMotorsportAccent = Color(0xFFA84A1A)  // Burnt Terracotta
+val EnvKidsAccent = Color(0xFF9E3F63)        // Warm Berry Rose
+val EnvMusicAccent = Color(0xFF6C468E)       // Warm Plum
+
+// Brighter accents for Dark Mode
+val EnvMinimalAccentDark = Color(0xFFD99B66)
+val EnvSciFiAccentDark = Color(0xFF4CC3CF)
+val EnvMotorsportAccentDark = Color(0xFFF28B50)
+val EnvKidsAccentDark = Color(0xFFEB7FA5)
+val EnvMusicAccentDark = Color(0xFFC29CE6)

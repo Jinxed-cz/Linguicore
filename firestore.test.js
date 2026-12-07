@@ -136,7 +136,16 @@ test("Owner can create/update profile and separate per-language evaluations", as
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("languageProgress").doc("DE").update({
       vocabScore: 84,
+      currentLevel: "C2",
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject invalid CEFR level
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("languageProgress").doc("DE").update({
+      currentLevel: "C3",
+      updatedAt: new Date(Date.now() - 800),
     })
   );
 

@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -7,42 +8,48 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.data.model.StudyEnvironment
 
 private val SlovickoShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(30.dp),
+    extraLarge = RoundedCornerShape(36.dp)
 )
 
 @Composable
 fun SlovickoTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = false,
     environment: StudyEnvironment = StudyEnvironment.MINIMAL,
     content: @Composable () -> Unit
 ) {
-    val envAccent = when (environment) {
+    val lightPrimary = when (environment) {
         StudyEnvironment.MINIMAL -> EnvMinimalAccent
         StudyEnvironment.SCIFI -> EnvSciFiAccent
         StudyEnvironment.MOTORSPORT -> EnvMotorsportAccent
         StudyEnvironment.KIDS -> EnvKidsAccent
         StudyEnvironment.MUSIC -> EnvMusicAccent
     }
+    val darkPrimary = when (environment) {
+        StudyEnvironment.MINIMAL -> EnvMinimalAccentDark
+        StudyEnvironment.SCIFI -> EnvSciFiAccentDark
+        StudyEnvironment.MOTORSPORT -> EnvMotorsportAccentDark
+        StudyEnvironment.KIDS -> EnvKidsAccentDark
+        StudyEnvironment.MUSIC -> EnvMusicAccentDark
+    }
 
     val colorScheme = if (darkTheme) {
         darkColorScheme(
-            primary = envAccent,
-            onPrimary = Color(0xFF06121E),
-            primaryContainer = envAccent.copy(alpha = 0.18f),
-            onPrimaryContainer = envAccent,
+            primary = darkPrimary,
+            onPrimary = Color(0xFF231308),
+            primaryContainer = darkPrimary.copy(alpha = 0.22f),
+            onPrimaryContainer = Color(0xFFF9EAD9),
             secondary = AmberGold,
-            onSecondary = Color(0xFF1A1000),
-            secondaryContainer = AmberGold.copy(alpha = 0.16f),
-            onSecondaryContainer = AmberGold,
+            onSecondary = Color(0xFF241300),
+            secondaryContainer = AmberGold.copy(alpha = 0.20f),
+            onSecondaryContainer = Color(0xFFFFE4C2),
             tertiary = VioletAccent,
-            onTertiary = Color(0xFF160B2E),
+            onTertiary = Color(0xFF201029),
             background = MidnightBg,
             onBackground = TextPrimaryDark,
             surface = MidnightSurface,
@@ -50,26 +57,29 @@ fun SlovickoTheme(
             surfaceVariant = MidnightSurfaceElevated,
             onSurfaceVariant = TextSecondaryDark,
             outline = MidnightOutline,
-            error = CoralError,
-            onError = Color(0xFF2B070E)
+            error = Color(0xFFF27D7D),
+            onError = Color(0xFF330A0A)
         )
     } else {
         lightColorScheme(
-            primary = if (environment == StudyEnvironment.MINIMAL) LightPrimary else envAccent,
+            primary = lightPrimary,
             onPrimary = Color.White,
-            primaryContainer = envAccent.copy(alpha = 0.15f),
-            onPrimaryContainer = LightTextPrimary,
+            primaryContainer = if (environment == StudyEnvironment.MINIMAL) LightPrimaryContainer else lightPrimary.copy(alpha = 0.16f),
+            onPrimaryContainer = if (environment == StudyEnvironment.MINIMAL) LightOnPrimaryContainer else lightPrimary,
             secondary = AmberGold,
             onSecondary = Color.White,
+            secondaryContainer = Color(0xFFF6E3CA),
+            onSecondaryContainer = Color(0xFF4A2B07),
             tertiary = VioletAccent,
+            onTertiary = Color.White,
             background = LightBg,
             onBackground = LightTextPrimary,
             surface = LightSurface,
             onSurface = LightTextPrimary,
             surfaceVariant = LightSurfaceVariant,
             onSurfaceVariant = LightTextSecondary,
-            outline = Color(0xFFCBD5E1),
-            error = Color(0xFFDC2626),
+            outline = LightOutline,
+            error = CoralError,
             onError = Color.White
         )
     }

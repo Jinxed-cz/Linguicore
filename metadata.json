@@ -1,5 +1,5 @@
 {
-  "name": "Linguicore",
+  "name": "LinguiCore",
   "description": "Česká aplikace pro výuku angličtiny, němčiny, španělštiny, francouzštiny a italštiny od A1 po C1 s metodou rozloženého opakování, offline lekcemi, AI konverzací a gamifikací.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
