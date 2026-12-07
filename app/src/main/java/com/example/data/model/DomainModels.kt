@@ -1,12 +1,7 @@
 package com.example.data.model
 
 import androidx.annotation.DrawableRes
-import androidx.annotation.Keep
 import com.example.R
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 
 enum class TargetLanguage(
     val code: String,
@@ -352,10 +347,8 @@ data class DailyProgressPoint(
     val overallPercent: Int
 )
 
-@Keep
-@IgnoreExtraProperties
 data class UserProfileDoc(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val displayName: String = "Student",
     val photoUrl: String? = null,
@@ -372,15 +365,11 @@ data class UserProfileDoc(
     val socialShareEnabled: Boolean = false,
     val darkModeEnabled: Boolean = false,
     val onboardingCompleted: Boolean = true,
-    val lastActiveEpochDay: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val lastActiveEpochDay: Long = 0L
 )
 
-@Keep
-@IgnoreExtraProperties
 data class LanguageProgressDoc(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val languageCode: String = "EN",
     val currentLevel: String = "A1",
@@ -394,15 +383,11 @@ data class LanguageProgressDoc(
     val grammarPhrasalScore: Long = 0L,
     val vocabScore: Long = 0L,
     val listeningScore: Long = 0L,
-    val speakingScore: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val speakingScore: Long = 0L
 )
 
-@Keep
-@IgnoreExtraProperties
 data class VocabProgressDoc(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val languageCode: String = "EN",
     val foreignText: String = "",
@@ -419,15 +404,11 @@ data class VocabProgressDoc(
     val easeFactor: Double = 2.5,
     val nextReviewMillis: Long = 0L,
     val correctCount: Long = 0L,
-    val wrongCount: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val wrongCount: Long = 0L
 )
 
-@Keep
-@IgnoreExtraProperties
 data class LeaderboardEntryDoc(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val displayName: String = "",
     val activeLanguage: String = "EN",
@@ -435,7 +416,5 @@ data class LeaderboardEntryDoc(
     val streakDays: Long = 1L,
     val currentLevel: String = "A1",
     val wordsMastered: Long = 0L,
-    val publicVisible: Boolean = true,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val publicVisible: Boolean = true
 )

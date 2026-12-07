@@ -30,7 +30,6 @@ import com.example.data.remote.ChatMessage
 import com.example.data.remote.LanguageRepository
 import com.example.data.remote.TutorAction
 import com.example.data.remote.parseTutorReply
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -255,13 +254,9 @@ class MainViewModel(
         }
         UiState.Success(model)
     }.catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
-        Log.e(TAG, "Dashboard stream error", rootError)
-        emit(UiState.Error(rootError.localizedMessage ?: "Nepodařilo se načíst studijní data."))
+        if (error is CancellationException) throw error
+        Log.e(TAG, "Dashboard stream error", error)
+        emit(UiState.Error(error.localizedMessage ?: "Nepodařilo se načíst studijní data."))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),

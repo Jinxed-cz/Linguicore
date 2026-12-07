@@ -43,10 +43,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +52,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -64,10 +61,6 @@ import com.example.core.LanguagePackStatus
 import com.example.core.LessonCheckpoint
 import com.example.core.LocalPrefsManager
 import com.example.core.SoundAndSpeechManager
-import com.example.core.attemptAutoSignIn
-import com.example.core.authStateFlow
-import com.example.core.configureAppCheck
-import com.example.core.signOutUser
 import com.example.data.local.OfflineDatabase
 import com.example.data.model.CefrLevel
 import com.example.data.model.LearningMode
@@ -85,7 +78,6 @@ import com.example.ui.components.AbsenceRefresherDialog
 import com.example.ui.components.LevelExamDialog
 import com.example.ui.components.OrganicAmbientBackdrop
 import com.example.ui.screens.AiTutorScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.PlacementTestScreen
@@ -94,9 +86,6 @@ import com.example.ui.screens.ReviewScreen
 import com.example.ui.screens.SettingsAndProfileScreen
 import com.example.ui.screens.StatsAndLeaderboardScreen
 import com.example.ui.theme.SlovickoTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     HOME("Přehled", Icons.Filled.Home),
@@ -116,8 +105,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: App Check with launch intent before any UI, prefs, or Firebase operations
-        configureAppCheck(this, intent)
         LocalPrefsManager.init(this)
 
         enableEdgeToEdge()
@@ -131,51 +118,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppNavigation() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-    val isLocalMode by LocalPrefsManager.isLocalMode.collectAsStateWithLifecycle()
-
-    LaunchedEffect(isLocalMode) {
-        if (Firebase.auth.currentUser == null && !isLocalMode) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {},
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
-    val user = currentUser
-    if (user == null && !isLocalMode) {
-        AuthScreen(
-            onAuthSuccess = { LocalPrefsManager.setLocalMode(context, false) },
-            onContinueLocal = { LocalPrefsManager.setLocalMode(context, true) }
-        )
-    } else {
-        val effectiveUid = user?.uid ?: LocalPrefsManager.LOCAL_USER_ID
-        key(effectiveUid) {
-            AuthenticatedAppRoot(
-                currentUserId = effectiveUid,
-                onSignOut = {
-                    LocalPrefsManager.setLocalMode(context, false)
-                    if (user != null) {
-                        signOutUser(credentialManager, scope)
-                    }
-                }
-            )
-        }
-    }
+    LocalAppRoot(currentUserId = LocalPrefsManager.LOCAL_USER_ID)
 }
 
 @Composable
-private fun AuthenticatedAppRoot(
-    currentUserId: String,
-    onSignOut: () -> Unit
+private fun LocalAppRoot(
+    currentUserId: String
 ) {
     val context = LocalContext.current
     val viewModel: MainViewModel = viewModel(
@@ -185,10 +133,8 @@ private fun AuthenticatedAppRoot(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 val offlineDao = OfflineDatabase.getInstance(app).offlineDao()
-                val repo = LanguageRepository(db = db, offlineDao = offlineDao)
+                val repo = LanguageRepository(offlineDao = offlineDao)
                 val aiRepo = AiTutorRepository()
                 val speechMgr = SoundAndSpeechManager(app)
                 MainViewModel(
@@ -314,8 +260,7 @@ private fun AuthenticatedAppRoot(
                         teachingStyle = teachingStyle,
                         adaptiveExplainState = adaptiveExplainState,
                         userGeminiApiKey = userGeminiApiKey,
-                        apiKeyVerifyState = apiKeyVerifyState,
-                        onSignOut = onSignOut
+                        apiKeyVerifyState = apiKeyVerifyState
                     )
                 }
 
@@ -443,8 +388,7 @@ private fun MainShell(
     teachingStyle: TeachingStyle,
     adaptiveExplainState: UiState<String>?,
     userGeminiApiKey: String,
-    apiKeyVerifyState: UiState<String>?,
-    onSignOut: () -> Unit
+    apiKeyVerifyState: UiState<String>?
 ) {
     val context = LocalContext.current
     val hasApiKey = userGeminiApiKey.isNotBlank()
@@ -568,8 +512,7 @@ private fun MainShell(
                                             homeOverlay = HomeOverlay.NONE
                                             activeTab = AppTab.HOME
                                             viewModel.resetAllProgress(context)
-                                        },
-                                        onSignOut = onSignOut
+                                        }
                                     )
                                     HomeOverlay.NONE -> Unit
                                 }

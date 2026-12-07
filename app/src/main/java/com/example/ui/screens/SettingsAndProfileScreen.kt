@@ -95,8 +95,7 @@ fun SettingsAndProfileScreen(
     onDownloadPack: (TargetLanguage, CefrLevel) -> Unit,
     onRemovePack: (OfflinePackEntity) -> Unit,
     onOpenAbout: () -> Unit,
-    onResetProgress: () -> Unit,
-    onSignOut: () -> Unit
+    onResetProgress: () -> Unit
 ) {
     val context = LocalContext.current
     val env = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
@@ -670,7 +669,7 @@ fun SettingsAndProfileScreen(
             }
         }
 
-        // Storage & Account Mode
+        // Local-Only Storage & Reset
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -681,37 +680,12 @@ fun SettingsAndProfileScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Ukládání dat a účet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (model.isLocalMode) {
-                        Text(
-                            text = "Lokální režim: Data se ukládají pouze do paměti tohoto telefonu.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sign_out_button")
-                        ) {
-                            Text("Připojit Google účet / Zpět na výběr")
-                        }
-                    } else {
-                        Text(
-                            text = "Přihlášený účet: ${model.profile.displayName} (cloud)",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sign_out_button")
-                        ) {
-                            Text("Odhlásit se z Google účtu")
-                        }
-                    }
+                    Text("Ukládání dat v telefonu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Veškerý studijní postup, slovíčka i tvůj API klíč se ukládají výhradně do paměti tohoto telefonu bez napojení na cizí servery nebo účet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     OutlinedButton(
                         onClick = { showResetConfirmDialog = true },

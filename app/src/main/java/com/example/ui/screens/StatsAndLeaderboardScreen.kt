@@ -86,7 +86,7 @@ fun StatsAndLeaderboardScreen(
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Žebříček a výzvy") }
+                text = { Text("Výzvy a přehled") }
             )
         }
 

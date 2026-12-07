@@ -26,7 +26,6 @@ data class LessonCheckpoint(
 
 object LocalPrefsManager {
     private const val PREFS_NAME = "linguicore_prefs"
-    private const val KEY_LOCAL_MODE = "is_local_mode"
     private const val KEY_VOICE_STYLE = "tutor_voice_style"
     private const val KEY_TEACHING_STYLE = "preferred_teaching_style"
     private const val KEY_COMPLETED_PLACEMENTS = "completed_placements"
@@ -36,9 +35,6 @@ object LocalPrefsManager {
     private const val KEYSTORE_ALIAS = "linguicore_user_api_aes"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     const val LOCAL_USER_ID = "local_device_user"
-
-    private val _isLocalMode = MutableStateFlow(false)
-    val isLocalMode: StateFlow<Boolean> = _isLocalMode.asStateFlow()
 
     private val _voiceStyle = MutableStateFlow(TutorVoiceStyle.NATURAL)
     val voiceStyle: StateFlow<TutorVoiceStyle> = _voiceStyle.asStateFlow()
@@ -60,7 +56,6 @@ object LocalPrefsManager {
     fun init(context: Context) {
         if (initialized) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _isLocalMode.value = prefs.getBoolean(KEY_LOCAL_MODE, false)
         _voiceStyle.value = TutorVoiceStyle.fromCode(prefs.getString(KEY_VOICE_STYLE, TutorVoiceStyle.NATURAL.code))
         _teachingStyle.value = TeachingStyle.fromCode(prefs.getString(KEY_TEACHING_STYLE, TeachingStyle.STRUCTURAL.code))
         _completedPlacements.value = prefs.getStringSet(KEY_COMPLETED_PLACEMENTS, emptySet())?.toSet() ?: emptySet()
@@ -244,12 +239,6 @@ object LocalPrefsManager {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().remove("$KEY_CHECKPOINT_PREFIX$cpKey").apply()
         _lessonCheckpoints.value = _lessonCheckpoints.value - cpKey
-    }
-
-    fun setLocalMode(context: Context, enabled: Boolean) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(KEY_LOCAL_MODE, enabled).commit()
-        _isLocalMode.value = enabled
     }
 
     fun setVoiceStyle(context: Context, style: TutorVoiceStyle) {
