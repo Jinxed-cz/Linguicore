@@ -31,13 +31,13 @@ import kotlin.coroutines.cancellation.CancellationException
 
 private const val AI_TAG = "AiTutorRepository"
 private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-private const val PRIMARY_TIMEOUT_MS = 14_000L
-private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val PRIMARY_TIMEOUT_MS = 10_000L
+private const val FALLBACK_TIMEOUT_MS = 18_000L
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 private val DEFAULT_MODELS = listOf(
     "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.0-flash"
+    "gemini-2.0-flash",
+    "gemini-2.5-flash"
 )
 
 enum class TutorAction(
@@ -120,9 +120,9 @@ class AiTutorRepository {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
@@ -212,7 +212,6 @@ class AiTutorRepository {
         voiceStyle: TutorVoiceStyle,
         adaptiveDifficulty: Double
     ): String {
-        val allowedActions = TutorAction.entries.filter { it.env == environment }.joinToString(", ") { "[AKCE: ${it.code}]" }
         val personaContext = when (environment) {
             StudyEnvironment.SCIFI -> "You are Commander Zyx-9, a calm witty female alien commander aboard a starship."
             StudyEnvironment.MOTORSPORT -> "You are Marek, a laid-back bearded biker in a garage. Relaxed, casual, buddy-like."
@@ -236,12 +235,53 @@ class AiTutorRepository {
             Persona: $personaContext ($ageStyle, voice: ${voiceGender.code}).
             Style: $deliveryStyle
             LESS IS MORE — GOLDEN RULES:
-            1. Start gently and keep every turn BRIEF: ONLY 1 short spoken sentence (4-9 words for A1/A2, max 12 words for B1+). Never lecture or write paragraphs.
+            1. Keep every turn VERY BRIEF: ONLY 1 short spoken sentence (4-9 words for A1/A2, max 12 words for B1+). Never lecture or write paragraphs.
             2. Sound genuinely natural aloud—everyday contractions, no textbook stiffness.
-            3. Gentle pacing: greet simply -> ask how they feel -> ask what they'd like to talk about (and if they say 'nevím' / 'I don't know', pitch one fun light topic like motorcycles, cars, fairy tales, or coffee).
-            4. Animations sparingly: roughly once every 3 turns (NOT on the opening greeting), optionally add ONE tag from [$allowedActions] at the very start.
-            5. ALWAYS append the exact Czech translation of your whole spoken sentence at the end in this exact format: [CZ: přesný český překlad věty]. You may optionally add [Tip CZ: krátká rada] only when a grammar nuance helps.
+            3. Gentle pacing: respond naturally -> ask one simple follow-up question (and if they say 'nevím' / 'I don't know', pitch one fun light topic like motorcycles, cars, fairy tales, or coffee).
+            4. Do NOT include any [AKCE: ...] tags or asterisk stage directions.
+            5. ALWAYS append the exact Czech translation at the end in this exact format: [CZ: přesný český překlad věty]. Optionally add [Tip CZ: krátká rada] only if helpful.
         """.trimIndent()
+    }
+
+    fun instantOpeningGreeting(
+        language: TargetLanguage,
+        level: CefrLevel
+    ): ParsedTutorReply {
+        val options = when (language) {
+            TargetLanguage.EN -> when (level) {
+                CefrLevel.A1, CefrLevel.A2 -> listOf(
+                    "Hi! How are you doing today?" to "Ahoj! Jak se dneska máš?",
+                    "Hey! Good to see you. How's your day?" to "Ahoj! Rád tě vidím. Jaký máš den?"
+                )
+                else -> listOf(
+                    "Hey there! What's on your mind today?" to "Ahoj! Co máš dneska na mysli?",
+                    "Hi! How has your week been going?" to "Ahoj! Jak zatím probíhá tvůj týden?"
+                )
+            }
+            TargetLanguage.DE -> listOf(
+                "Hallo! Wie geht es dir heute?" to "Ahoj! Jak se dnes máš?",
+                "Hi! Was machst du heute Schönes?" to "Ahoj! Co dnes děláš hezkého?"
+            )
+            TargetLanguage.ES -> listOf(
+                "¡Hola! ¿Cómo estás hoy?" to "Ahoj! Jak se dnes máš?",
+                "¡Buenas! ¿Qué tal tu día?" to "Ahoj! Jaký máš den?"
+            )
+            TargetLanguage.FR -> listOf(
+                "Salut ! Comment ça va aujourd'hui ?" to "Ahoj! Jak se dnes máš?",
+                "Coucou ! Tu passes une bonne journée ?" to "Ahoj! Máš dnes hezký den?"
+            )
+            TargetLanguage.IT -> listOf(
+                "Ciao! Come stai oggi?" to "Ahoj! Jak se dnes máš?",
+                "Ehi! Come va la tua giornata?" to "Ahoj! Jak se vyvíjí tvůj den?"
+            )
+        }
+        val (spoken, cz) = options.random()
+        return ParsedTutorReply(
+            spokenText = spoken,
+            czechTranslation = cz,
+            czechHint = cz,
+            action = null
+        )
     }
 
     fun streamProactiveStarter(
@@ -254,9 +294,8 @@ class AiTutorRepository {
         adaptiveDifficulty: Double,
         isGreetingStart: Boolean
     ): Flow<String> {
-        val suggestedAction = TutorAction.randomForEnvironment(environment).code
         val starterPrompt = if (isGreetingStart) {
-            "Open gently in ${language.nativeName} (${level.code}): say ONLY a super short, warm 4-7 word greeting asking how they are today (for example 'Hi! How are you today?'). Do NOT include [AKCE: ...] yet. End with [CZ: ...]."
+            "Open gently in ${language.nativeName} (${level.code}): say ONLY a super short, warm 4-7 word greeting asking how they are today. End with [CZ: ...]."
         } else {
             val randomIdea = listOf(
                 "cars or motorcycles",
@@ -264,7 +303,7 @@ class AiTutorRepository {
                 "coffee or favorite food",
                 "music or movies"
             ).random()
-            "Optionally include [AKCE: $suggestedAction] and suggest ONE light topic ($randomIdea) in ${language.nativeName} using 1 very short easy sentence (${level.code}). End with [CZ: ...]."
+            "Suggest ONE light topic ($randomIdea) in ${language.nativeName} using 1 very short easy sentence (${level.code}). End with [CZ: ...]."
         }
 
         return streamWithFallback(
@@ -272,7 +311,8 @@ class AiTutorRepository {
             history = emptyList(),
             systemPrompt = buildSystemPrompt(
                 language, level, environment, voiceGender, ageGroup, voiceStyle, adaptiveDifficulty
-            )
+            ),
+            maxOutputTokens = 140
         )
     }
 
@@ -291,7 +331,8 @@ class AiTutorRepository {
         history = history,
         systemPrompt = buildSystemPrompt(
             language, level, environment, voiceGender, ageGroup, voiceStyle, adaptiveDifficulty
-        )
+        ),
+        maxOutputTokens = 140
     )
 
     fun streamAdaptiveExplanation(
@@ -331,17 +372,20 @@ class AiTutorRepository {
         return streamWithFallback(
             userMessage = userPrompt,
             history = emptyList(),
-            systemPrompt = systemPrompt
+            systemPrompt = systemPrompt,
+            maxOutputTokens = 320
         )
     }
 
     private fun buildRequestJson(
+        modelName: String,
         userMessage: String,
         history: List<ChatMessage>,
-        systemPrompt: String
+        systemPrompt: String,
+        maxOutputTokens: Int
     ): String {
         val contentsArray = JSONArray()
-        history.takeLast(6).forEach { msg ->
+        history.takeLast(4).forEach { msg ->
             contentsArray.put(
                 JSONObject().apply {
                     put("role", if (msg.fromUser) "user" else "model")
@@ -356,19 +400,21 @@ class AiTutorRepository {
             }
         )
 
+        val generationConfig = JSONObject().apply {
+            put("temperature", 0.75)
+            put("maxOutputTokens", maxOutputTokens)
+            if (modelName.contains("2.5", ignoreCase = true)) {
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
+        }
+
         val root = JSONObject().apply {
             put(
                 "system_instruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             )
             put("contents", contentsArray)
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("temperature", 0.75)
-                    put("maxOutputTokens", 450)
-                }
-            )
+            put("generationConfig", generationConfig)
         }
         return root.toString()
     }
@@ -415,24 +461,25 @@ class AiTutorRepository {
     private fun streamWithFallback(
         userMessage: String,
         history: List<ChatMessage>,
-        systemPrompt: String
+        systemPrompt: String,
+        maxOutputTokens: Int = 180
     ): Flow<String> = flow {
         val apiKey = LocalPrefsManager.getUserGeminiApiKey().trim()
         if (apiKey.isBlank()) {
             throw IllegalStateException("Pro AI funkce je potřeba zadat vlastní Gemini API klíč v Nastavení.")
         }
 
-        val requestJson = buildRequestJson(userMessage, history, systemPrompt)
         val candidates = (preferredModels + DEFAULT_MODELS).distinct()
         var lastError: Exception? = null
 
         for ((index, modelName) in candidates.withIndex()) {
+            val requestJson = buildRequestJson(modelName, userMessage, history, systemPrompt, maxOutputTokens)
             val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
             val accumulated = StringBuilder()
             var emittedAny = false
 
             try {
-                if (index > 0) delay(250L)
+                if (index > 0) delay(150L)
                 withTimeout(timeoutMs) {
                     val request = Request.Builder()
                         .url("$GEMINI_BASE_URL/models/$modelName:streamGenerateContent?alt=sse")

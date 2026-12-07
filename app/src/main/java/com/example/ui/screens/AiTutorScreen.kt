@@ -54,7 +54,6 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HelpOutline
@@ -74,6 +73,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -84,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,14 +93,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -114,23 +111,16 @@ import com.example.core.SoundAndSpeechManager
 import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
 import com.example.data.model.TutorAgeGroup
-import com.example.data.model.TutorVoiceGender
 import com.example.data.model.TutorVoiceStyle
 import com.example.data.remote.ChatMessage
-import com.example.data.remote.TutorAction
 import com.example.data.remote.parseTutorReply
 import com.example.ui.AiChatState
 import com.example.ui.DashboardUiModel
 import com.example.ui.components.ApiKeyGuideDialog
 import com.example.ui.components.SoftOrganicShape
 import com.example.ui.theme.AmberGold
-import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.VioletAccent
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlin.math.roundToInt
@@ -141,7 +131,6 @@ fun AiTutorScreen(
     model: DashboardUiModel,
     messages: List<ChatMessage>,
     aiState: AiChatState,
-    activeTutorAction: TutorAction?,
     voiceStyle: TutorVoiceStyle,
     activeSpokenMessageId: String? = null,
     hasApiKey: Boolean = true,
@@ -150,9 +139,7 @@ fun AiTutorScreen(
     onSendMessage: (String, Boolean) -> Unit,
     onRequestProactiveTopic: (Boolean) -> Unit,
     onSelectEnvironment: (StudyEnvironment) -> Unit,
-    onSelectVoiceStyle: (TutorVoiceStyle) -> Unit,
-    onTriggerCharacterAction: (StudyEnvironment, Boolean) -> Unit,
-    onClearTutorAction: () -> Unit
+    onSelectVoiceStyle: (TutorVoiceStyle) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -245,6 +232,9 @@ fun AiTutorScreen(
     var isLiveHandsFree by remember { mutableStateOf(false) }
     var pendingEnableLive by remember { mutableStateOf(false) }
     var liveRetryTick by remember { mutableIntStateOf(0) }
+    var pendingLiveDraft by remember { mutableStateOf("") }
+    var liveDraftPauseTimer by remember { mutableStateOf(false) }
+    var liveSendProgress by remember { mutableFloatStateOf(0f) }
     var downloadHintMsg by remember { mutableStateOf<String?>(null) }
     var showVoiceSettings by remember { mutableStateOf(false) }
     var showInlineVoiceInput by remember { mutableStateOf(false) }
@@ -256,6 +246,7 @@ fun AiTutorScreen(
     val isSpeaking by speechManager.isSpeaking.collectAsStateWithLifecycle()
     val speechPlaybackActive by speechManager.speechPlaybackActive.collectAsStateWithLifecycle()
     val spokenCharProgress by speechManager.spokenCharProgress.collectAsStateWithLifecycle()
+    val livePartialSpeech by speechManager.recognizedText.collectAsStateWithLifecycle()
     val speechErr by speechManager.speechError.collectAsStateWithLifecycle()
     val needsSystemDialog by speechManager.needsSystemSpeechDialog.collectAsStateWithLifecycle()
 
@@ -264,18 +255,13 @@ fun AiTutorScreen(
     LaunchedEffect(env.code, model.activeLanguage.code) {
         lastFailedPrompt = null
         downloadHintMsg = null
+        pendingLiveDraft = ""
+        liveDraftPauseTimer = false
     }
 
     DisposableEffect(Unit) {
         onDispose {
             speechManager.stopListening()
-        }
-    }
-
-    LaunchedEffect(activeTutorAction) {
-        if (activeTutorAction != null) {
-            delay(3000L)
-            onClearTutorAction()
         }
     }
 
@@ -299,8 +285,9 @@ fun AiTutorScreen(
         if (needsSystemDialog) {
             speechManager.consumeSystemSpeechDialogFlag()
             isLiveHandsFree = false
+            pendingLiveDraft = ""
             try {
-                systemSpeechLauncher.launch(speechManager.buildRecognizerIntent(model.activeLanguage))
+                systemSpeechLauncher.launch(speechManager.buildRecognizerIntent(model.activeLanguage, extendedPause = true))
             } catch (_: ActivityNotFoundException) {
                 showInlineVoiceInput = true
                 speechManager.reportExternalSpeechError("Diktování není v tomto zařízení dostupné — můžeš psát níže nebo stáhnout jazykový balíček.")
@@ -311,6 +298,7 @@ fun AiTutorScreen(
     LaunchedEffect(speechErr) {
         if (!speechErr.isNullOrBlank()) {
             isLiveHandsFree = false
+            pendingLiveDraft = ""
             showInlineVoiceInput = true
         }
     }
@@ -318,6 +306,30 @@ fun AiTutorScreen(
     LaunchedEffect(hasApiKey, model.activeLanguage.code, env.code, messages.isEmpty()) {
         if (hasApiKey && messages.isEmpty() && aiState is AiChatState.Idle) {
             onRequestProactiveTopic(true)
+        }
+    }
+
+    // 2.2-second live grace window before sending so the learner isn't cut off mid-thought
+    LaunchedEffect(isLiveHandsFree, pendingLiveDraft, liveDraftPauseTimer, isListening) {
+        if (isLiveHandsFree && pendingLiveDraft.isNotBlank() && !liveDraftPauseTimer && !isListening) {
+            val totalMs = 2200L
+            val stepMs = 50L
+            var elapsed = 0L
+            liveSendProgress = 0f
+            while (elapsed < totalMs) {
+                delay(stepMs)
+                elapsed += stepMs
+                liveSendProgress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+            }
+            val toSend = pendingLiveDraft.trim()
+            pendingLiveDraft = ""
+            liveSendProgress = 0f
+            if (toSend.isNotBlank()) {
+                lastFailedPrompt = toSend
+                onSendMessage(toSend, true)
+            }
+        } else if (!liveDraftPauseTimer || pendingLiveDraft.isBlank()) {
+            liveSendProgress = 0f
         }
     }
 
@@ -330,7 +342,10 @@ fun AiTutorScreen(
                 isTextMode = false
                 isLiveHandsFree = true
             } else {
-                speechManager.startListening(model.activeLanguage) { spoken ->
+                speechManager.startListening(
+                    language = model.activeLanguage,
+                    extendedPause = true
+                ) { spoken ->
                     lastFailedPrompt = spoken
                     onSendMessage(spoken, true)
                 }
@@ -346,17 +361,21 @@ fun AiTutorScreen(
         isLiveHandsFree,
         isSpeaking,
         isListening,
+        pendingLiveDraft,
+        liveDraftPauseTimer,
         aiState,
         speechErr,
         isTextMode,
         model.activeLanguage.code,
         liveRetryTick
     ) {
+        val shouldWaitForCountdown = pendingLiveDraft.isNotBlank() && !liveDraftPauseTimer
         if (
             isLiveHandsFree &&
             !isTextMode &&
             !isSpeaking &&
             !isListening &&
+            !shouldWaitForCountdown &&
             aiState is AiChatState.Idle &&
             speechErr == null
         ) {
@@ -369,15 +388,30 @@ fun AiTutorScreen(
                 pendingEnableLive = true
                 micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             } else {
-                delay(420L)
-                if (isLiveHandsFree && !isTextMode && !isSpeaking && !isListening && aiState is AiChatState.Idle) {
+                delay(380L)
+                if (
+                    isLiveHandsFree &&
+                    !isTextMode &&
+                    !isSpeaking &&
+                    !isListening &&
+                    (pendingLiveDraft.isBlank() || liveDraftPauseTimer) &&
+                    aiState is AiChatState.Idle
+                ) {
+                    liveDraftPauseTimer = false
                     speechManager.startListening(
                         language = model.activeLanguage,
                         silenceErrorOnNoMatch = true,
-                        onNoInputRetry = { liveRetryTick++ }
+                        extendedPause = true,
+                        onNoInputRetry = {
+                            if (pendingLiveDraft.isNotBlank()) {
+                                liveDraftPauseTimer = false
+                            } else {
+                                liveRetryTick++
+                            }
+                        }
                     ) { spoken ->
-                        lastFailedPrompt = spoken
-                        onSendMessage(spoken, true)
+                        pendingLiveDraft = if (pendingLiveDraft.isBlank()) spoken else "$pendingLiveDraft $spoken"
+                        liveDraftPauseTimer = false
                     }
                 }
             }
@@ -387,9 +421,13 @@ fun AiTutorScreen(
     fun toggleLiveHandsFree() {
         if (isLiveHandsFree) {
             isLiveHandsFree = false
+            pendingLiveDraft = ""
+            liveDraftPauseTimer = false
             speechManager.stopListening()
         } else {
             isTextMode = false
+            pendingLiveDraft = ""
+            liveDraftPauseTimer = false
             val hasPerm = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.RECORD_AUDIO
@@ -407,6 +445,8 @@ fun AiTutorScreen(
     fun startMicFlow() {
         if (isLiveHandsFree) {
             isLiveHandsFree = false
+            pendingLiveDraft = ""
+            liveDraftPauseTimer = false
             speechManager.stopListening()
             return
         }
@@ -419,7 +459,10 @@ fun AiTutorScreen(
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
             if (hasPerm) {
-                speechManager.startListening(model.activeLanguage) { spoken ->
+                speechManager.startListening(
+                    language = model.activeLanguage,
+                    extendedPause = true
+                ) { spoken ->
                     lastFailedPrompt = spoken
                     onSendMessage(spoken, true)
                 }
@@ -614,10 +657,6 @@ fun AiTutorScreen(
                     isThinking = aiState is AiChatState.Streaming,
                     isSpeaking = speechPlaybackActive || (isSpeaking && !awaitingAudioStart),
                     isListening = isListening,
-                    activeAction = activeTutorAction,
-                    onAvatarTap = {
-                        onTriggerCharacterAction(env, model.profile.soundEffectsEnabled)
-                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -716,7 +755,98 @@ fun AiTutorScreen(
                                 )
                             }
                         }
-                        if (latestUserMsg != null) {
+                        if (isListening && !livePartialSpeech.isNullOrBlank()) {
+                            Surface(
+                                color = EmeraldSuccess.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Říkáš: „${if (pendingLiveDraft.isNotBlank()) "$pendingLiveDraft $livePartialSpeech" else livePartialSpeech}“",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = EmeraldSuccess,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else if (isLiveHandsFree && pendingLiveDraft.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "Zachyceno: „$pendingLiveDraft“",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { liveSendProgress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        strokeCap = StrokeCap.Round
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                liveDraftPauseTimer = true
+                                                liveRetryTick++
+                                            },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                        ) {
+                                            Text("Mluvit dál", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val toSend = pendingLiveDraft.trim()
+                                                pendingLiveDraft = ""
+                                                liveDraftPauseTimer = false
+                                                liveSendProgress = 0f
+                                                if (toSend.isNotBlank()) {
+                                                    lastFailedPrompt = toSend
+                                                    onSendMessage(toSend, true)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                        ) {
+                                            Text("Odeslat hned", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                pendingLiveDraft = ""
+                                                liveDraftPauseTimer = false
+                                                liveSendProgress = 0f
+                                                liveRetryTick++
+                                            },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(36.dp)
+                                        ) {
+                                            Text("Zrušit", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (latestUserMsg != null) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(14.dp),
@@ -967,13 +1097,6 @@ fun AiTutorScreen(
                                 modifier = Modifier.widthIn(max = 310.dp)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (msg.action != null) {
-                                        Text(
-                                            text = "*${msg.action.czechCaption}*",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
                                     Text(text = msg.text, style = MaterialTheme.typography.bodyLarge)
                                     if (!msg.czechHint.isNullOrBlank()) {
                                         Text(
@@ -1215,8 +1338,6 @@ private fun LiveAnimatedTutorStage(
     isThinking: Boolean,
     isSpeaking: Boolean,
     isListening: Boolean,
-    activeAction: TutorAction?,
-    onAvatarTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "tutor_stage_anim")
@@ -1266,16 +1387,6 @@ private fun LiveAnimatedTutorStage(
         ),
         label = "eye_blink"
     )
-    val actionTilt by animateFloatAsState(
-        targetValue = when (activeAction) {
-            TutorAction.SPIT -> -8f
-            TutorAction.REV, TutorAction.GUITAR -> 5f
-            TutorAction.MAGIC, TutorAction.BUTTERFLY -> 4f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = 0.45f),
-        label = "action_tilt"
-    )
 
     val ringColor = when {
         isListening -> EmeraldSuccess
@@ -1288,8 +1399,8 @@ private fun LiveAnimatedTutorStage(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        val portraitSize = minOf(maxWidth * 0.62f, (maxHeight - 28.dp).coerceAtLeast(110.dp)).coerceIn(116.dp, 206.dp)
-        val stageSize = portraitSize + 28.dp
+        val portraitSize = minOf(maxWidth * 0.56f, (maxHeight - 46.dp).coerceAtLeast(96.dp)).coerceIn(96.dp, 192.dp)
+        val stageSize = portraitSize + 20.dp
         val isBlinking = blinkCycle > 0.945f
 
         Column(
@@ -1301,81 +1412,20 @@ private fun LiveAnimatedTutorStage(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(stageSize)
-                    .clickable(onClick = onAvatarTap)
                     .testTag("tutor_animated_avatar")
             ) {
-                // Studio audio halo + character action particle effects
+                // Studio audio halo when speaking, listening, or thinking
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    val baseRadius = size.minDimension * 0.39f
+                    val baseRadius = size.minDimension * 0.40f
 
                     if (isSpeaking || isListening || isThinking) {
-                        val pulseRadius = baseRadius + auraPhase * (size.minDimension * 0.11f)
+                        val pulseRadius = baseRadius + auraPhase * (size.minDimension * 0.10f)
                         drawCircle(
-                            color = ringColor.copy(alpha = (1f - auraPhase) * 0.38f),
+                            color = ringColor.copy(alpha = (1f - auraPhase) * 0.36f),
                             radius = pulseRadius,
                             center = center
                         )
-                    }
-
-                    when (activeAction) {
-                        TutorAction.MAGIC, TutorAction.BUTTERFLY, TutorAction.GIGGLE -> {
-                            for (i in 0..7) {
-                                val angle = (i * 45.0 + auraPhase * 180.0) * PI / 180.0
-                                val r = baseRadius + 16f + (i % 3) * 12f
-                                drawCircle(
-                                    color = if (i % 2 == 0) AmberGold else VioletAccent,
-                                    radius = if (i % 2 == 0) 7f else 5f,
-                                    center = Offset(center.x + (cos(angle) * r).toFloat(), center.y + (sin(angle) * r).toFloat())
-                                )
-                            }
-                        }
-                        TutorAction.SPIT, TutorAction.REV, TutorAction.WINK -> {
-                            val t = auraPhase
-                            for (i in 1..4) {
-                                drawCircle(
-                                    color = if (activeAction == TutorAction.REV) Color.Gray.copy(alpha = 1f - t)
-                                    else CyanElectric.copy(alpha = (1f - t) * 0.85f),
-                                    radius = 7f - i,
-                                    center = Offset(center.x + baseRadius * 0.72f + t * (26f + i * 9f), center.y + 18f + (t * t * 34f) - i * 5f)
-                                )
-                            }
-                        }
-                        TutorAction.SCAN, TutorAction.WARP -> {
-                            val scanY = size.height * (0.15f + auraPhase * 0.7f)
-                            drawLine(
-                                brush = Brush.horizontalGradient(listOf(Color.Transparent, CyanElectric, Color.Transparent)),
-                                start = Offset(size.width * 0.14f, scanY),
-                                end = Offset(size.width * 0.86f, scanY),
-                                strokeWidth = 5f,
-                                cap = StrokeCap.Round
-                            )
-                        }
-                        TutorAction.GUITAR, TutorAction.ROCKON -> {
-                            for (i in 0..5) {
-                                val angle = (i * 60.0 + auraPhase * 120.0) * PI / 180.0
-                                val r1 = baseRadius * 0.95f
-                                val r2 = baseRadius * 1.2f
-                                drawLine(
-                                    color = AmberGold.copy(alpha = 0.85f),
-                                    start = Offset(center.x + (cos(angle) * r1).toFloat(), center.y + (sin(angle) * r1).toFloat()),
-                                    end = Offset(center.x + (cos(angle) * r2).toFloat(), center.y + (sin(angle) * r2).toFloat()),
-                                    strokeWidth = 5f,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-                        TutorAction.TEA, TutorAction.BREATHE -> {
-                            val rise = auraPhase * 32f
-                            for (i in -1..1) {
-                                drawCircle(
-                                    color = EmeraldSuccess.copy(alpha = (1f - auraPhase) * 0.5f),
-                                    radius = 6f,
-                                    center = Offset(center.x + i * 22f, center.y - baseRadius - rise)
-                                )
-                            }
-                        }
-                        null -> Unit
                     }
                 }
 
@@ -1390,7 +1440,7 @@ private fun LiveAnimatedTutorStage(
                             scaleX = breathScale
                             scaleY = breathScale + if (isSpeaking) (speechCadence - 0.5f) * 0.018f else 0f
                             translationY = if (isSpeaking) -speechCadence * 4.5f else nodTilt * 1.1f
-                            rotationZ = nodTilt * 0.65f + actionTilt
+                            rotationZ = nodTilt * 0.65f
                         }
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1403,7 +1453,6 @@ private fun LiveAnimatedTutorStage(
                             )
                         }
 
-                        // Subtle natural blink shadow over upper eye band
                         if (isBlinking) {
                             Box(
                                 modifier = Modifier
@@ -1418,7 +1467,6 @@ private fun LiveAnimatedTutorStage(
                             )
                         }
 
-                        // Soft glowing rim & subtle mouth-cadence studio equalizer when tutor speaks
                         if (isSpeaking) {
                             Box(
                                 modifier = Modifier
@@ -1455,51 +1503,19 @@ private fun LiveAnimatedTutorStage(
                 }
             }
 
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = when {
                     isThinking -> "${env.shortName} přemýšlí..."
-                    isSpeaking -> "${env.tutorName} mluví..."
+                    isSpeaking -> "${env.shortName} mluví..."
                     isListening -> "Naslouchám ti..."
-                    else -> "${env.tutorName} • Klepni pro akci"
+                    else -> env.tutorName
                 },
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = ringColor
+                color = ringColor,
+                maxLines = 1
             )
-
-            AnimatedVisibility(
-                visible = activeAction != null,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                activeAction?.let { act ->
-                    Spacer(Modifier.height(2.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = CircleShape
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = act.czechCaption,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

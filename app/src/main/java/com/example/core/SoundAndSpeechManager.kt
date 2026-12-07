@@ -79,9 +79,11 @@ class SoundAndSpeechManager(private val context: Context) {
     val ttsInitCompleted: StateFlow<Boolean> = _ttsInitCompleted.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var activeSpeechJob: Job? = null
+    private var activeListeningJob: Job? = null
     private var localCharProgressJob: Job? = null
     private var pendingLocalSpeakDurationMs: Long = 1800L
     private var activeAudioTrack: AudioTrack? = null
+    private val onDeviceInstalledLangCodes = mutableSetOf<String>()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private val _isListening = MutableStateFlow(false)
@@ -226,6 +228,20 @@ class SoundAndSpeechManager(private val context: Context) {
             .trim()
     }
 
+    private fun isLocalTtsAvailable(language: TargetLanguage): Boolean {
+        val engine = tts ?: return false
+        if (!ttsReady) return false
+        val locale = Locale.forLanguageTag(language.bcp47Tag)
+        val avail = runCatching { engine.isLanguageAvailable(locale) }
+            .getOrDefault(TextToSpeech.LANG_MISSING_DATA)
+        if (avail < TextToSpeech.LANG_AVAILABLE) return false
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+        if (voices.isEmpty()) return true
+        val matching = voices.filter { it.locale?.language.equals(locale.language, ignoreCase = true) }
+        if (matching.isEmpty()) return true
+        return matching.any { !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+    }
+
     fun speak(
         text: String,
         language: TargetLanguage,
@@ -239,6 +255,14 @@ class SoundAndSpeechManager(private val context: Context) {
         if (cleaned.isBlank()) return
 
         stopSpeaking()
+        if (isLocalTtsAvailable(language)) {
+            _isSpeaking.value = true
+            _speechPlaybackActive.value = false
+            _spokenCharProgress.value = 0f
+            speakWithLocalTts(cleaned, language, voiceGender, ageGroup, slow)
+            return
+        }
+
         activeSpeechJob = scope.launch {
             _isSpeaking.value = true
             _speechPlaybackActive.value = false
@@ -484,14 +508,23 @@ class SoundAndSpeechManager(private val context: Context) {
         _isSpeaking.value = false
     }
 
-    fun buildRecognizerIntent(language: TargetLanguage): Intent {
+    fun buildRecognizerIntent(
+        language: TargetLanguage,
+        extendedPause: Boolean = false
+    ): Intent {
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.bcp47Tag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language.bcp47Tag)
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Vyslov výraz (${language.czechName})")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            if (extendedPause) {
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4500L)
+            }
         }
     }
 
@@ -764,6 +797,9 @@ class SoundAndSpeechManager(private val context: Context) {
                     val installedMatch = supportResult.installedOnDeviceLanguages.any {
                         languageTagMatches(it, language, locale)
                     }
+                    if (installedMatch) {
+                        onDeviceInstalledLangCodes.add(language.code)
+                    }
                     val pendingMatch = supportResult.pendingOnDeviceLanguages.any {
                         languageTagMatches(it, language, locale)
                     }
@@ -863,6 +899,7 @@ class SoundAndSpeechManager(private val context: Context) {
     fun startListening(
         language: TargetLanguage,
         silenceErrorOnNoMatch: Boolean = false,
+        extendedPause: Boolean = false,
         onNoInputRetry: (() -> Unit)? = null,
         onResult: (String) -> Unit
     ) {
@@ -880,21 +917,39 @@ class SoundAndSpeechManager(private val context: Context) {
             return
         }
 
-        startRecognizerInternal(
-            language = language,
-            preferOnDevice = false,
-            allowRetryOnDevice = hasOnDevice,
-            silenceErrorOnNoMatch = silenceErrorOnNoMatch,
-            onNoInputRetry = onNoInputRetry,
-            onResult = onResult
-        )
+        val preferOnDeviceFirst = hasOnDevice && onDeviceInstalledLangCodes.contains(language.code)
+        val allowOtherEngineRetry = if (preferOnDeviceFirst) hasStandard else hasOnDevice
+
+        activeListeningJob?.cancel()
+        val hadActiveRecognizer = speechRecognizer != null
+        runCatching { speechRecognizer?.cancel() }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+
+        activeListeningJob = scope.launch {
+            if (hadActiveRecognizer) {
+                delay(140L)
+            }
+            startRecognizerInternal(
+                language = language,
+                preferOnDevice = preferOnDeviceFirst,
+                allowOtherEngineRetry = allowOtherEngineRetry,
+                allowBusyRetry = true,
+                silenceErrorOnNoMatch = silenceErrorOnNoMatch,
+                extendedPause = extendedPause,
+                onNoInputRetry = onNoInputRetry,
+                onResult = onResult
+            )
+        }
     }
 
     private fun startRecognizerInternal(
         language: TargetLanguage,
         preferOnDevice: Boolean,
-        allowRetryOnDevice: Boolean,
+        allowOtherEngineRetry: Boolean,
+        allowBusyRetry: Boolean,
         silenceErrorOnNoMatch: Boolean,
+        extendedPause: Boolean,
         onNoInputRetry: (() -> Unit)?,
         onResult: (String) -> Unit
     ) {
@@ -908,7 +963,20 @@ class SoundAndSpeechManager(private val context: Context) {
                 SpeechRecognizer.createSpeechRecognizer(context)
             }
         } catch (e: Exception) {
-            Log.w("SpeechMgr", "createSpeechRecognizer failed", e)
+            Log.w("SpeechMgr", "createSpeechRecognizer failed (preferOnDevice=$preferOnDevice)", e)
+            if (allowOtherEngineRetry) {
+                startRecognizerInternal(
+                    language = language,
+                    preferOnDevice = !preferOnDevice,
+                    allowOtherEngineRetry = false,
+                    allowBusyRetry = allowBusyRetry,
+                    silenceErrorOnNoMatch = silenceErrorOnNoMatch,
+                    extendedPause = extendedPause,
+                    onNoInputRetry = onNoInputRetry,
+                    onResult = onResult
+                )
+                return
+            }
             _isListening.value = false
             _needsSystemSpeechDialog.value = true
             _speechError.value = "Hlasový vstup teď není dostupný — můžeš psát níže nebo otevřít Nastavení hlasu."
@@ -928,39 +996,80 @@ class SoundAndSpeechManager(private val context: Context) {
                 }
                 override fun onError(error: Int) {
                     _isListening.value = false
-                    if ((error == 11 || error == 12 || error == 13) && !preferOnDevice && allowRetryOnDevice) {
-                        Log.w("SpeechMgr", "Speech server error $error, trying on-device recognizer")
-                        startRecognizerInternal(
-                            language = language,
-                            preferOnDevice = true,
-                            allowRetryOnDevice = false,
-                            silenceErrorOnNoMatch = silenceErrorOnNoMatch,
-                            onNoInputRetry = onNoInputRetry,
-                            onResult = onResult
+                    val isLanguageError = (error == 12 || error == 13)
+                    val isNetworkOrServerError = (
+                        error == 11 ||
+                            error == SpeechRecognizer.ERROR_SERVER ||
+                            error == SpeechRecognizer.ERROR_NETWORK ||
+                            error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
                         )
+                    val isTransientBusyOrClient = (
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                            error == 14
+                        )
+
+                    if ((isLanguageError || isNetworkOrServerError || isTransientBusyOrClient) && allowOtherEngineRetry) {
+                        Log.w("SpeechMgr", "Recognizer error $error (onDevice=$preferOnDevice), switching engine")
+                        activeListeningJob?.cancel()
+                        activeListeningJob = scope.launch {
+                            delay(160L)
+                            startRecognizerInternal(
+                                language = language,
+                                preferOnDevice = !preferOnDevice,
+                                allowOtherEngineRetry = false,
+                                allowBusyRetry = allowBusyRetry,
+                                silenceErrorOnNoMatch = silenceErrorOnNoMatch,
+                                extendedPause = extendedPause,
+                                onNoInputRetry = onNoInputRetry,
+                                onResult = onResult
+                            )
+                        }
                         return
                     }
+
+                    if (isTransientBusyOrClient && allowBusyRetry) {
+                        Log.w("SpeechMgr", "Transient speech error $error, retrying after cooldown")
+                        activeListeningJob?.cancel()
+                        activeListeningJob = scope.launch {
+                            delay(280L)
+                            startRecognizerInternal(
+                                language = language,
+                                preferOnDevice = preferOnDevice,
+                                allowOtherEngineRetry = false,
+                                allowBusyRetry = false,
+                                silenceErrorOnNoMatch = silenceErrorOnNoMatch,
+                                extendedPause = extendedPause,
+                                onNoInputRetry = onNoInputRetry,
+                                onResult = onResult
+                            )
+                        }
+                        return
+                    }
+
                     if (silenceErrorOnNoMatch &&
-                        (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                            isTransientBusyOrClient)
                     ) {
                         onNoInputRetry?.invoke()
                         return
                     }
-                    if (error == 11 || error == 12 || error == 13 ||
-                        error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                    ) {
-                        if (!preferOnDevice) {
-                            _needsSystemSpeechDialog.value = true
-                        }
+
+                    if (isLanguageError) {
+                        _needsSystemSpeechDialog.value = true
                         _speechError.value = "Rozpoznávání hlasu (${language.czechName}) nemá v telefonu stažený jazykový balíček — můžeš ho stáhnout v Nastavení hlasu nebo napsat odpověď níže."
                         return
                     }
+
                     _speechError.value = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH -> "Nerozuměl jsem, zkus to znovu zřetelněji nebo napiš níže."
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Nebyl zachycen žádný hlas."
                         SpeechRecognizer.ERROR_AUDIO -> "Chyba záznamu mikrofonu — odpověď můžeš napsat níže."
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Rozpoznávání řeči teď vyžaduje připojení — můžeš ale v klidu psát níže."
+                        SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                            "Hlasový vstup byl zaneprázdněn — zkus klepnout na mikrofon znovu nebo napiš odpověď níže."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, 11 ->
+                            "Online rozpoznávání řeči teď není dostupné — zkus to znovu nebo napiš odpověď níže."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                             "Chybí oprávnění pro mikrofon."
                         else -> "Rozpoznávání řeči bylo přerušeno (kód $error) — odpověď můžeš napsat níže."
@@ -987,7 +1096,7 @@ class SoundAndSpeechManager(private val context: Context) {
             })
         }
 
-        val intent = buildRecognizerIntent(language).apply {
+        val intent = buildRecognizerIntent(language, extendedPause = extendedPause).apply {
             if (preferOnDevice) {
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
@@ -1002,6 +1111,8 @@ class SoundAndSpeechManager(private val context: Context) {
     }
 
     fun stopListening() {
+        activeListeningJob?.cancel()
+        activeListeningJob = null
         runCatching { speechRecognizer?.stopListening() }
         _isListening.value = false
     }

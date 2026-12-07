@@ -28,7 +28,6 @@ import com.example.data.model.VocabItem
 import com.example.data.remote.AiTutorRepository
 import com.example.data.remote.ChatMessage
 import com.example.data.remote.LanguageRepository
-import com.example.data.remote.TutorAction
 import com.example.data.remote.parseTutorReply
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -93,9 +92,6 @@ class MainViewModel(
 
     private val _aiChatState = MutableStateFlow<AiChatState>(AiChatState.Idle)
     val aiChatState: StateFlow<AiChatState> = _aiChatState.asStateFlow()
-
-    private val _activeTutorAction = MutableStateFlow<TutorAction?>(null)
-    val activeTutorAction: StateFlow<TutorAction?> = _activeTutorAction.asStateFlow()
 
     private val _adaptiveExplainState = MutableStateFlow<UiState<String>?>(null)
     val adaptiveExplainState: StateFlow<UiState<String>?> = _adaptiveExplainState.asStateFlow()
@@ -315,7 +311,6 @@ class MainViewModel(
         speechManager.stopSpeaking()
         _chatMessages.value = emptyList()
         _aiChatState.value = AiChatState.Idle
-        _activeTutorAction.value = null
         _activeSpokenMessageId.value = null
         _adaptiveExplainState.value = null
         LocalPrefsManager.clearUserGeminiApiKey(context)
@@ -417,7 +412,6 @@ class MainViewModel(
         _optimisticEnv.value = env.code
         activeAiJob?.cancel()
         _aiChatState.value = AiChatState.Idle
-        _activeTutorAction.value = null
         _activeSpokenMessageId.value = null
         speechManager.stopSpeaking()
         if (_chatMessages.value.none { it.fromUser }) {
@@ -432,16 +426,6 @@ class MainViewModel(
                 )
             ).onFailure { _statusBanner.value = it.localizedMessage }
         }
-    }
-
-    fun triggerCharacterAction(env: StudyEnvironment, soundEnabled: Boolean) {
-        val action = TutorAction.randomForEnvironment(env)
-        _activeTutorAction.value = action
-        speechManager.playCharacterActionSound(action.code, soundEnabled)
-    }
-
-    fun clearTutorAction() {
-        _activeTutorAction.value = null
     }
 
     fun updateSettingsToggle(field: String, value: Boolean) {
@@ -569,7 +553,6 @@ class MainViewModel(
         speechManager.stopSpeaking()
         _chatMessages.value = emptyList()
         _aiChatState.value = AiChatState.Idle
-        _activeTutorAction.value = null
         _activeSpokenMessageId.value = null
         _adaptiveExplainState.value = null
         _showAbsenceRefresher.value = false
@@ -624,6 +607,8 @@ class MainViewModel(
         activeAiJob = viewModelScope.launch {
             _aiChatState.value = AiChatState.Streaming("")
             var finalReply = ""
+            val tutorMsgId = UUID.randomUUID().toString()
+            var earlySpeakStarted = false
             try {
                 aiRepo.streamTutorReply(
                     userMessage = trimmed,
@@ -638,21 +623,34 @@ class MainViewModel(
                 ).collect { partial ->
                     finalReply = partial
                     _aiChatState.value = AiChatState.Streaming(partial)
+                    if (!earlySpeakStarted && speakReply && partial.contains("[CZ:", ignoreCase = true)) {
+                        val earlySpoken = parseTutorReply(partial).spokenText
+                        if (earlySpoken.isNotBlank()) {
+                            earlySpeakStarted = true
+                            _activeSpokenMessageId.value = tutorMsgId
+                            speechManager.speak(
+                                text = earlySpoken,
+                                language = model.activeLanguage,
+                                voiceGender = gender,
+                                ageGroup = age,
+                                environment = env,
+                                voiceStyle = style
+                            )
+                        }
+                    }
                 }
 
                 val parsed = parseTutorReply(finalReply)
-                val resolvedAction = parsed.action
-
                 val tutorMsg = ChatMessage(
-                    id = UUID.randomUUID().toString(),
+                    id = tutorMsgId,
                     fromUser = false,
                     text = parsed.spokenText.ifBlank { finalReply },
                     czechTranslation = parsed.czechTranslation,
                     czechHint = parsed.czechHint,
-                    action = resolvedAction
+                    action = null
                 )
 
-                if (speakReply && tutorMsg.text.isNotBlank()) {
+                if (speakReply && !earlySpeakStarted && tutorMsg.text.isNotBlank()) {
                     _activeSpokenMessageId.value = tutorMsg.id
                     speechManager.speak(
                         text = tutorMsg.text,
@@ -662,17 +660,12 @@ class MainViewModel(
                         environment = env,
                         voiceStyle = style
                     )
-                } else {
+                } else if (!speakReply) {
                     _activeSpokenMessageId.value = null
                 }
 
                 _chatMessages.value = _chatMessages.value + tutorMsg
                 _aiChatState.value = AiChatState.Idle
-
-                if (resolvedAction != null) {
-                    _activeTutorAction.value = resolvedAction
-                    speechManager.playCharacterActionSound(resolvedAction.code, model.profile.soundEffectsEnabled)
-                }
 
                 repo.recordSkillPractice(
                     languageCode = model.activeLanguage.code,
@@ -708,10 +701,38 @@ class MainViewModel(
         val diff = model.activeProgress?.adaptiveDifficulty ?: 1.0
         val isGreetingStart = _chatMessages.value.isEmpty()
 
+        if (isGreetingStart) {
+            val instant = aiRepo.instantOpeningGreeting(model.activeLanguage, level)
+            val tutorMsg = ChatMessage(
+                id = UUID.randomUUID().toString(),
+                fromUser = false,
+                text = instant.spokenText,
+                czechTranslation = instant.czechTranslation,
+                czechHint = instant.czechHint,
+                action = null
+            )
+            _chatMessages.value = _chatMessages.value + tutorMsg
+            _aiChatState.value = AiChatState.Idle
+            if (speakReply && tutorMsg.text.isNotBlank()) {
+                _activeSpokenMessageId.value = tutorMsg.id
+                speechManager.speak(
+                    text = tutorMsg.text,
+                    language = model.activeLanguage,
+                    voiceGender = gender,
+                    ageGroup = age,
+                    environment = env,
+                    voiceStyle = style
+                )
+            }
+            return
+        }
+
         activeAiJob?.cancel()
         activeAiJob = viewModelScope.launch {
             _aiChatState.value = AiChatState.Streaming("")
             var starterText = ""
+            val tutorMsgId = UUID.randomUUID().toString()
+            var earlySpeakStarted = false
             try {
                 aiRepo.streamProactiveStarter(
                     language = model.activeLanguage,
@@ -721,24 +742,38 @@ class MainViewModel(
                     ageGroup = age,
                     voiceStyle = style,
                     adaptiveDifficulty = diff,
-                    isGreetingStart = isGreetingStart
+                    isGreetingStart = false
                 ).collect { partial ->
                     starterText = partial
                     _aiChatState.value = AiChatState.Streaming(partial)
+                    if (!earlySpeakStarted && speakReply && partial.contains("[CZ:", ignoreCase = true)) {
+                        val earlySpoken = parseTutorReply(partial).spokenText
+                        if (earlySpoken.isNotBlank()) {
+                            earlySpeakStarted = true
+                            _activeSpokenMessageId.value = tutorMsgId
+                            speechManager.speak(
+                                text = earlySpoken,
+                                language = model.activeLanguage,
+                                voiceGender = gender,
+                                ageGroup = age,
+                                environment = env,
+                                voiceStyle = style
+                            )
+                        }
+                    }
                 }
 
                 val parsed = parseTutorReply(starterText)
-                val resolvedAction = if (isGreetingStart) null else parsed.action
                 val tutorMsg = ChatMessage(
-                    id = UUID.randomUUID().toString(),
+                    id = tutorMsgId,
                     fromUser = false,
                     text = parsed.spokenText.ifBlank { starterText },
                     czechTranslation = parsed.czechTranslation,
                     czechHint = parsed.czechHint,
-                    action = resolvedAction
+                    action = null
                 )
 
-                if (speakReply && tutorMsg.text.isNotBlank()) {
+                if (speakReply && !earlySpeakStarted && tutorMsg.text.isNotBlank()) {
                     _activeSpokenMessageId.value = tutorMsg.id
                     speechManager.speak(
                         text = tutorMsg.text,
@@ -748,16 +783,12 @@ class MainViewModel(
                         environment = env,
                         voiceStyle = style
                     )
-                } else {
+                } else if (!speakReply) {
                     _activeSpokenMessageId.value = null
                 }
 
                 _chatMessages.value = _chatMessages.value + tutorMsg
                 _aiChatState.value = AiChatState.Idle
-                if (resolvedAction != null) {
-                    _activeTutorAction.value = resolvedAction
-                    speechManager.playCharacterActionSound(resolvedAction.code, model.profile.soundEffectsEnabled)
-                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI Tutor proactive topic timeout", e)
                 _aiChatState.value = AiChatState.Error("AI tutor neodpověděl včas. Zkus klepnout na Znovu.")

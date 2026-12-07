@@ -158,7 +158,6 @@ private fun LocalAppRoot(
     val showAbsenceRefresher by viewModel.showAbsenceRefresher.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val aiChatState by viewModel.aiChatState.collectAsStateWithLifecycle()
-    val activeTutorAction by viewModel.activeTutorAction.collectAsStateWithLifecycle()
     val activeSpokenMessageId by viewModel.activeSpokenMessageId.collectAsStateWithLifecycle()
     val voiceStyle by viewModel.voiceStyle.collectAsStateWithLifecycle()
     val teachingStyle by viewModel.teachingStyle.collectAsStateWithLifecycle()
@@ -254,7 +253,6 @@ private fun LocalAppRoot(
                         showAbsenceRefresher = showAbsenceRefresher,
                         chatMessages = chatMessages,
                         aiChatState = aiChatState,
-                        activeTutorAction = activeTutorAction,
                         activeSpokenMessageId = activeSpokenMessageId,
                         voiceStyle = voiceStyle,
                         teachingStyle = teachingStyle,
@@ -382,7 +380,6 @@ private fun MainShell(
     showAbsenceRefresher: Boolean,
     chatMessages: List<com.example.data.remote.ChatMessage>,
     aiChatState: com.example.ui.AiChatState,
-    activeTutorAction: com.example.data.remote.TutorAction?,
     activeSpokenMessageId: String?,
     voiceStyle: TutorVoiceStyle,
     teachingStyle: TeachingStyle,
@@ -623,7 +620,6 @@ private fun MainShell(
                                 model = model,
                                 messages = chatMessages,
                                 aiState = aiChatState,
-                                activeTutorAction = activeTutorAction,
                                 voiceStyle = voiceStyle,
                                 activeSpokenMessageId = activeSpokenMessageId,
                                 hasApiKey = hasApiKey,
@@ -635,9 +631,7 @@ private fun MainShell(
                                 onSendMessage = { txt, speak -> viewModel.sendAiTutorMessage(txt, model, speak) },
                                 onRequestProactiveTopic = { speak -> viewModel.requestProactiveTutorTopic(model, speak) },
                                 onSelectEnvironment = { viewModel.switchEnvironment(it) },
-                                onSelectVoiceStyle = { viewModel.setVoiceStyle(context, it) },
-                                onTriggerCharacterAction = { envItem, sound -> viewModel.triggerCharacterAction(envItem, sound) },
-                                onClearTutorAction = { viewModel.clearTutorAction() }
+                                onSelectVoiceStyle = { viewModel.setVoiceStyle(context, it) }
                             )
                         }
                     }
