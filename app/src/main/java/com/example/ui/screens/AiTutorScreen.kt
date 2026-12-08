@@ -66,7 +66,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsVoice
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,7 +110,6 @@ import com.example.core.SoundAndSpeechManager
 import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
 import com.example.data.model.TutorAgeGroup
-import com.example.data.model.TutorVoiceStyle
 import com.example.data.remote.ChatMessage
 import com.example.data.remote.parseTutorReply
 import com.example.ui.AiChatState
@@ -131,15 +129,14 @@ fun AiTutorScreen(
     model: DashboardUiModel,
     messages: List<ChatMessage>,
     aiState: AiChatState,
-    voiceStyle: TutorVoiceStyle,
     activeSpokenMessageId: String? = null,
     hasApiKey: Boolean = true,
     onOpenApiKeySettings: () -> Unit = {},
     speechManager: SoundAndSpeechManager,
     onSendMessage: (String, Boolean) -> Unit,
     onRequestProactiveTopic: (Boolean) -> Unit,
-    onSelectEnvironment: (StudyEnvironment) -> Unit,
-    onSelectVoiceStyle: (TutorVoiceStyle) -> Unit
+    onNewConversation: () -> Unit = {},
+    onSelectEnvironment: (StudyEnvironment) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -236,7 +233,6 @@ fun AiTutorScreen(
     var liveDraftPauseTimer by remember { mutableStateOf(false) }
     var liveSendProgress by remember { mutableFloatStateOf(0f) }
     var downloadHintMsg by remember { mutableStateOf<String?>(null) }
-    var showVoiceSettings by remember { mutableStateOf(false) }
     var showInlineVoiceInput by remember { mutableStateOf(false) }
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
@@ -582,12 +578,20 @@ fun AiTutorScreen(
                         }
 
                         IconButton(
-                            onClick = { showVoiceSettings = !showVoiceSettings },
-                            modifier = Modifier.size(36.dp)
+                            enabled = aiState !is AiChatState.Streaming && messages.isNotEmpty(),
+                            onClick = {
+                                isLiveHandsFree = false
+                                pendingLiveDraft = ""
+                                liveDraftPauseTimer = false
+                                onNewConversation()
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("tutor_new_conversation_button")
                         ) {
                             Icon(
-                                Icons.Filled.Tune,
-                                contentDescription = "Nastavení hlasu tutora",
+                                Icons.Filled.Refresh,
+                                contentDescription = "Nová konverzace",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -633,22 +637,6 @@ fun AiTutorScreen(
                             },
                             modifier = Modifier.testTag("select_tutor_${item.code.lowercase()}")
                         )
-                    }
-                }
-
-                AnimatedVisibility(visible = showVoiceSettings) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(TutorVoiceStyle.entries) { st ->
-                            FilterChip(
-                                selected = st == voiceStyle,
-                                onClick = { onSelectVoiceStyle(st) },
-                                shape = CircleShape,
-                                label = { Text(st.czechLabel, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
                     }
                 }
 
@@ -991,7 +979,7 @@ fun AiTutorScreen(
                         enabled = latestTutorMsg != null,
                         onClick = {
                             latestTutorMsg?.let { msg ->
-                                speechManager.speak(msg.text, model.activeLanguage, gender, age, environment = env, voiceStyle = voiceStyle)
+                                speechManager.speak(msg.text, model.activeLanguage, gender, age, environment = env)
                             }
                         },
                         shape = CircleShape,
@@ -1117,8 +1105,7 @@ fun AiTutorScreen(
                                                         model.activeLanguage,
                                                         gender,
                                                         age,
-                                                        environment = env,
-                                                        voiceStyle = voiceStyle
+                                                        environment = env
                                                     )
                                                 },
                                                 modifier = Modifier.size(30.dp)
@@ -1220,21 +1207,46 @@ fun AiTutorScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.HistoryEdu, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text(
-                            text = "Přepis konverzace",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Klepni na libovolnou repliku tutora pro zobrazení českého významu.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.HistoryEdu, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column {
+                            Text(
+                                text = "Přepis konverzace",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Klepni na libovolnou repliku tutora pro zobrazení českého významu.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (messages.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                showTranscriptSheet = false
+                                isLiveHandsFree = false
+                                pendingLiveDraft = ""
+                                liveDraftPauseTimer = false
+                                onNewConversation()
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Nová", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 

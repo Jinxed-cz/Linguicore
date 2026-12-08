@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteForever
@@ -56,11 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.core.DailyAiUsage
 import com.example.core.LanguagePackStatus
 import com.example.core.LocalPrefsManager
 import com.example.core.SoundAndSpeechManager
@@ -68,7 +72,6 @@ import com.example.data.local.OfflinePackEntity
 import com.example.data.model.CefrLevel
 import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
-import com.example.data.model.TutorVoiceStyle
 import com.example.ui.DashboardUiModel
 import com.example.ui.UiState
 import com.example.ui.components.ApiKeyGuideDialog
@@ -81,16 +84,15 @@ import com.example.ui.theme.EmeraldSuccess
 @Composable
 fun SettingsAndProfileScreen(
     model: DashboardUiModel,
-    voiceStyle: TutorVoiceStyle,
     speechManager: SoundAndSpeechManager,
     userApiKey: String,
+    dailyAiUsage: DailyAiUsage,
     apiKeyVerifyState: UiState<String>?,
     onVerifyAndSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
     onClearApiKeyVerifyState: () -> Unit,
     onSelectLanguage: (TargetLanguage) -> Unit,
     onSelectEnvironment: (StudyEnvironment) -> Unit,
-    onSelectVoiceStyle: (TutorVoiceStyle) -> Unit,
     onToggleSetting: (String, Boolean) -> Unit,
     onDownloadPack: (TargetLanguage, CefrLevel) -> Unit,
     onRemovePack: (OfflinePackEntity) -> Unit,
@@ -98,6 +100,7 @@ fun SettingsAndProfileScreen(
     onResetProgress: () -> Unit
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val env = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showApiKeyGuideDialog by remember { mutableStateOf(false) }
@@ -379,7 +382,140 @@ fun SettingsAndProfileScreen(
             }
         }
 
-        // AI Tutor & Delivery Style (voice gender & young age are matched automatically per tutor)
+        // Daily AI Usage Summary & Fine-Print Mode Explanation
+        item {
+            val hasKey = userApiKey.isNotBlank()
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = SoftOrganicShape,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Využití AI (dnes)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = when {
+                                    !hasKey -> "Režim bez AI"
+                                    dailyAiUsage.lastModel.isNotBlank() -> dailyAiUsage.lastModel
+                                    else -> "Auto model"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "AI dotazů dnes",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${dailyAiUsage.requestsCount}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Tokenů dnes",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${dailyAiUsage.totalTokens}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (dailyAiUsage.totalTokens > 0L) {
+                                    Text(
+                                        text = "vstup ${dailyAiUsage.promptTokens} • výstup ${dailyAiUsage.outputTokens}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasKey) {
+                        OutlinedButton(
+                            onClick = { runCatching { uriHandler.openUri("https://aistudio.google.com/usage") } },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_aistudio_usage_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Zkontrolovat přesnou kvótu v AI Studio")
+                        }
+                    }
+
+                    Text(
+                        text = "Poznámka: Google Gemini API neumožňuje zjistit přesný zůstatek denních limitů přímo v aplikaci — toto počítadlo sleduje tvou dnešní spotřebu z tohoto telefonu (o půlnoci se vynuluje), přesný zůstatek najdeš v Google AI Studio.\n" +
+                            "Režim s AI a bez AI: Celá výuka po lekcích, slovíčka, gramatika, opakování, hry i výslovnost fungují úplně bez AI a bez jakýchkoli limitů. Vlastní API klíč odemyká jen konverzačního AI tutora a dodatečné AI vysvětlení.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // AI Tutor selector (Klára / Marek)
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -399,26 +535,10 @@ fun SettingsAndProfileScreen(
                             FilterChip(
                                 selected = item == env,
                                 onClick = { onSelectEnvironment(item) },
-                                label = { Text(item.tutorName) }
+                                label = { Text("${item.tutorName} • ${item.subtitle}") }
                             )
                         }
                     }
-
-                    Text("Styl projevu AI lektora", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TutorVoiceStyle.entries.forEach { style ->
-                            FilterChip(
-                                selected = style == voiceStyle,
-                                onClick = { onSelectVoiceStyle(style) },
-                                label = { Text(style.czechLabel) }
-                            )
-                        }
-                    }
-                    Text(
-                        text = voiceStyle.descriptionCs,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }

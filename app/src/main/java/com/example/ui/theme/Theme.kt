@@ -23,20 +23,8 @@ fun SlovickoTheme(
     environment: StudyEnvironment = StudyEnvironment.MINIMAL,
     content: @Composable () -> Unit
 ) {
-    val lightPrimary = when (environment) {
-        StudyEnvironment.MINIMAL -> EnvMinimalAccent
-        StudyEnvironment.SCIFI -> EnvSciFiAccent
-        StudyEnvironment.MOTORSPORT -> EnvMotorsportAccent
-        StudyEnvironment.KIDS -> EnvKidsAccent
-        StudyEnvironment.MUSIC -> EnvMusicAccent
-    }
-    val darkPrimary = when (environment) {
-        StudyEnvironment.MINIMAL -> EnvMinimalAccentDark
-        StudyEnvironment.SCIFI -> EnvSciFiAccentDark
-        StudyEnvironment.MOTORSPORT -> EnvMotorsportAccentDark
-        StudyEnvironment.KIDS -> EnvKidsAccentDark
-        StudyEnvironment.MUSIC -> EnvMusicAccentDark
-    }
+    val lightPrimary = EnvMinimalAccent
+    val darkPrimary = EnvMinimalAccentDark
 
     val colorScheme = if (darkTheme) {
         darkColorScheme(
@@ -64,8 +52,8 @@ fun SlovickoTheme(
         lightColorScheme(
             primary = lightPrimary,
             onPrimary = Color.White,
-            primaryContainer = if (environment == StudyEnvironment.MINIMAL) LightPrimaryContainer else lightPrimary.copy(alpha = 0.16f),
-            onPrimaryContainer = if (environment == StudyEnvironment.MINIMAL) LightOnPrimaryContainer else lightPrimary,
+            primaryContainer = LightPrimaryContainer,
+            onPrimaryContainer = LightOnPrimaryContainer,
             secondary = AmberGold,
             onSecondary = Color.White,
             secondaryContainer = Color(0xFFF6E3CA),

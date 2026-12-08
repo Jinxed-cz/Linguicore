@@ -67,7 +67,6 @@ import com.example.data.model.LearningMode
 import com.example.data.model.StudyEnvironment
 import com.example.data.model.TeachingStyle
 import com.example.data.model.TutorAgeGroup
-import com.example.data.model.TutorVoiceStyle
 import com.example.data.remote.AiTutorRepository
 import com.example.data.remote.LanguageRepository
 import com.example.ui.DashboardUiModel
@@ -75,6 +74,8 @@ import com.example.ui.MainViewModel
 import com.example.ui.UiState
 import com.example.ui.components.AboutAppDialog
 import com.example.ui.components.AbsenceRefresherDialog
+import com.example.ui.components.AiModeWelcomeDialog
+import com.example.ui.components.ApiKeyGuideDialog
 import com.example.ui.components.LevelExamDialog
 import com.example.ui.components.OrganicAmbientBackdrop
 import com.example.ui.screens.AiTutorScreen
@@ -159,10 +160,11 @@ private fun LocalAppRoot(
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val aiChatState by viewModel.aiChatState.collectAsStateWithLifecycle()
     val activeSpokenMessageId by viewModel.activeSpokenMessageId.collectAsStateWithLifecycle()
-    val voiceStyle by viewModel.voiceStyle.collectAsStateWithLifecycle()
     val teachingStyle by viewModel.teachingStyle.collectAsStateWithLifecycle()
     val adaptiveExplainState by viewModel.adaptiveExplainState.collectAsStateWithLifecycle()
     val userGeminiApiKey by viewModel.userGeminiApiKey.collectAsStateWithLifecycle()
+    val dailyAiUsage by viewModel.dailyAiUsage.collectAsStateWithLifecycle()
+    val hasSeenAiModeIntro by viewModel.hasSeenAiModeIntro.collectAsStateWithLifecycle()
     val apiKeyVerifyState by viewModel.apiKeyVerifyState.collectAsStateWithLifecycle()
     val completedPlacements by viewModel.completedPlacements.collectAsStateWithLifecycle()
     val lessonCheckpoints by viewModel.lessonCheckpoints.collectAsStateWithLifecycle()
@@ -170,10 +172,11 @@ private fun LocalAppRoot(
 
     var dismissedPackLangs by remember(currentUserId) { mutableStateOf<Set<String>>(emptySet()) }
     var missingPackDialogStatus by remember(currentUserId) { mutableStateOf<LanguagePackStatus?>(null) }
+    var showFirstLaunchKeyGuide by remember(currentUserId) { mutableStateOf(false) }
 
     val activeSuccessLang = (dashboardState as? UiState.Success)?.data?.activeLanguage
-    LaunchedEffect(ttsInitCompleted, activeSuccessLang?.code) {
-        if (ttsInitCompleted && activeSuccessLang != null && !dismissedPackLangs.contains(activeSuccessLang.code)) {
+    LaunchedEffect(ttsInitCompleted, activeSuccessLang?.code, hasSeenAiModeIntro) {
+        if (hasSeenAiModeIntro && ttsInitCompleted && activeSuccessLang != null && !dismissedPackLangs.contains(activeSuccessLang.code)) {
             viewModel.speechManager.checkLanguagePackStatus(activeSuccessLang) { status ->
                 if (!status.hasAllPacks) {
                     missingPackDialogStatus = status
@@ -254,12 +257,23 @@ private fun LocalAppRoot(
                         chatMessages = chatMessages,
                         aiChatState = aiChatState,
                         activeSpokenMessageId = activeSpokenMessageId,
-                        voiceStyle = voiceStyle,
                         teachingStyle = teachingStyle,
                         adaptiveExplainState = adaptiveExplainState,
                         userGeminiApiKey = userGeminiApiKey,
+                        dailyAiUsage = dailyAiUsage,
                         apiKeyVerifyState = apiKeyVerifyState
                     )
+                }
+
+                if (!hasSeenAiModeIntro) {
+                    AiModeWelcomeDialog(
+                        onContinue = { viewModel.markAiModeIntroSeen(context) },
+                        onOpenApiKeyGuide = { showFirstLaunchKeyGuide = true }
+                    )
+                }
+
+                if (showFirstLaunchKeyGuide) {
+                    ApiKeyGuideDialog(onDismiss = { showFirstLaunchKeyGuide = false })
                 }
 
                 missingPackDialogStatus?.let { packStatus ->
@@ -381,10 +395,10 @@ private fun MainShell(
     chatMessages: List<com.example.data.remote.ChatMessage>,
     aiChatState: com.example.ui.AiChatState,
     activeSpokenMessageId: String?,
-    voiceStyle: TutorVoiceStyle,
     teachingStyle: TeachingStyle,
     adaptiveExplainState: UiState<String>?,
     userGeminiApiKey: String,
+    dailyAiUsage: com.example.core.DailyAiUsage,
     apiKeyVerifyState: UiState<String>?
 ) {
     val context = LocalContext.current
@@ -487,30 +501,34 @@ private fun MainShell(
                                         model = model,
                                         onSelectLanguage = { viewModel.switchLanguage(it) }
                                     )
-                                    HomeOverlay.SETTINGS -> SettingsAndProfileScreen(
-                                        model = model,
-                                        voiceStyle = voiceStyle,
-                                        speechManager = viewModel.speechManager,
-                                        userApiKey = userGeminiApiKey,
-                                        apiKeyVerifyState = apiKeyVerifyState,
-                                        onVerifyAndSaveApiKey = { raw -> viewModel.verifyAndSaveGeminiApiKey(context, raw) },
-                                        onClearApiKey = { viewModel.clearUserGeminiApiKey(context) },
-                                        onClearApiKeyVerifyState = { viewModel.clearApiKeyVerifyState() },
-                                        onSelectLanguage = { viewModel.switchLanguage(it) },
-                                        onSelectEnvironment = { viewModel.switchEnvironment(it) },
-                                        onSelectVoiceStyle = { viewModel.setVoiceStyle(context, it) },
-                                        onToggleSetting = { key, value -> viewModel.updateSettingsToggle(key, value) },
-                                        onDownloadPack = { lang, lvl -> viewModel.downloadOfflinePack(lang, lvl) },
-                                        onRemovePack = { viewModel.removeOfflinePack(it) },
-                                        onOpenAbout = { showAboutDialog = true },
-                                        onResetProgress = {
-                                            selectedGuidedUnitId = null
-                                            practiceMode = LearningMode.GUIDED
-                                            homeOverlay = HomeOverlay.NONE
-                                            activeTab = AppTab.HOME
-                                            viewModel.resetAllProgress(context)
+                                    HomeOverlay.SETTINGS -> {
+                                        LaunchedEffect(homeOverlay) {
+                                            viewModel.refreshDailyAiUsageIfNewDay()
                                         }
-                                    )
+                                        SettingsAndProfileScreen(
+                                            model = model,
+                                            speechManager = viewModel.speechManager,
+                                            userApiKey = userGeminiApiKey,
+                                            dailyAiUsage = dailyAiUsage,
+                                            apiKeyVerifyState = apiKeyVerifyState,
+                                            onVerifyAndSaveApiKey = { raw -> viewModel.verifyAndSaveGeminiApiKey(context, raw) },
+                                            onClearApiKey = { viewModel.clearUserGeminiApiKey(context) },
+                                            onClearApiKeyVerifyState = { viewModel.clearApiKeyVerifyState() },
+                                            onSelectLanguage = { viewModel.switchLanguage(it) },
+                                            onSelectEnvironment = { viewModel.switchEnvironment(it) },
+                                            onToggleSetting = { key, value -> viewModel.updateSettingsToggle(key, value) },
+                                            onDownloadPack = { lang, lvl -> viewModel.downloadOfflinePack(lang, lvl) },
+                                            onRemovePack = { viewModel.removeOfflinePack(it) },
+                                            onOpenAbout = { showAboutDialog = true },
+                                            onResetProgress = {
+                                                selectedGuidedUnitId = null
+                                                practiceMode = LearningMode.GUIDED
+                                                homeOverlay = HomeOverlay.NONE
+                                                activeTab = AppTab.HOME
+                                                viewModel.resetAllProgress(context)
+                                            }
+                                        )
+                                    }
                                     HomeOverlay.NONE -> Unit
                                 }
                             }
@@ -620,7 +638,6 @@ private fun MainShell(
                                 model = model,
                                 messages = chatMessages,
                                 aiState = aiChatState,
-                                voiceStyle = voiceStyle,
                                 activeSpokenMessageId = activeSpokenMessageId,
                                 hasApiKey = hasApiKey,
                                 onOpenApiKeySettings = {
@@ -630,8 +647,8 @@ private fun MainShell(
                                 speechManager = viewModel.speechManager,
                                 onSendMessage = { txt, speak -> viewModel.sendAiTutorMessage(txt, model, speak) },
                                 onRequestProactiveTopic = { speak -> viewModel.requestProactiveTutorTopic(model, speak) },
-                                onSelectEnvironment = { viewModel.switchEnvironment(it) },
-                                onSelectVoiceStyle = { viewModel.setVoiceStyle(context, it) }
+                                onNewConversation = { viewModel.startNewAiConversation(model) },
+                                onSelectEnvironment = { viewModel.switchEnvironment(it) }
                             )
                         }
                     }

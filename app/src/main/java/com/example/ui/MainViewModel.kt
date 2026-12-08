@@ -21,8 +21,6 @@ import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
 import com.example.data.model.TeachingStyle
 import com.example.data.model.TutorAgeGroup
-import com.example.data.model.TutorVoiceGender
-import com.example.data.model.TutorVoiceStyle
 import com.example.data.model.UserProfileDoc
 import com.example.data.model.VocabItem
 import com.example.data.remote.AiTutorRepository
@@ -101,9 +99,18 @@ class MainViewModel(
 
     val completedPlacements: StateFlow<Set<String>> = LocalPrefsManager.completedPlacements
     val lessonCheckpoints: StateFlow<Map<String, LessonCheckpoint>> = LocalPrefsManager.lessonCheckpoints
-    val voiceStyle: StateFlow<TutorVoiceStyle> = LocalPrefsManager.voiceStyle
     val teachingStyle: StateFlow<TeachingStyle> = LocalPrefsManager.teachingStyle
     val userGeminiApiKey: StateFlow<String> = LocalPrefsManager.userGeminiApiKey
+    val dailyAiUsage: StateFlow<com.example.core.DailyAiUsage> = LocalPrefsManager.dailyAiUsage
+    val hasSeenAiModeIntro: StateFlow<Boolean> = LocalPrefsManager.hasSeenAiModeIntro
+
+    fun markAiModeIntroSeen(context: Context) {
+        LocalPrefsManager.markAiModeIntroSeen(context)
+    }
+
+    fun refreshDailyAiUsageIfNewDay() {
+        LocalPrefsManager.refreshDailyAiUsageIfNewDay()
+    }
 
     private val _apiKeyVerifyState = MutableStateFlow<UiState<String>?>(null)
     val apiKeyVerifyState: StateFlow<UiState<String>?> = _apiKeyVerifyState.asStateFlow()
@@ -113,6 +120,7 @@ class MainViewModel(
     private val _optimisticDarkMode = MutableStateFlow<Boolean?>(null)
     private var activeAiJob: Job? = null
     private var activeExplainJob: Job? = null
+    private var chatLoadedForLang: String? = null
 
     private data class UiOverrides(
         val envCode: String?,
@@ -266,6 +274,14 @@ class MainViewModel(
                 _statusBanner.value = err.localizedMessage ?: "Inicializace profilu se nezdařila."
             }
         }
+        viewModelScope.launch {
+            activeLangCodeFlow.collect { langCode ->
+                if (chatLoadedForLang != langCode) {
+                    chatLoadedForLang = langCode
+                    _chatMessages.value = LocalPrefsManager.loadAiChatHistory(langCode)
+                }
+            }
+        }
     }
 
     fun dismissBanner() {
@@ -274,10 +290,6 @@ class MainViewModel(
 
     fun dismissAbsenceRefresher() {
         _showAbsenceRefresher.value = false
-    }
-
-    fun setVoiceStyle(context: Context, style: TutorVoiceStyle) {
-        LocalPrefsManager.setVoiceStyle(context, style)
     }
 
     fun setTeachingStyle(context: Context, style: TeachingStyle) {
@@ -400,7 +412,8 @@ class MainViewModel(
         activeAiJob?.cancel()
         _aiChatState.value = AiChatState.Idle
         _activeSpokenMessageId.value = null
-        _chatMessages.value = emptyList()
+        chatLoadedForLang = language.code
+        _chatMessages.value = LocalPrefsManager.loadAiChatHistory(language.code)
         speechManager.stopSpeaking()
         viewModelScope.launch {
             repo.updateProfileFields(mapOf("activeLanguage" to language.code))
@@ -414,9 +427,6 @@ class MainViewModel(
         _aiChatState.value = AiChatState.Idle
         _activeSpokenMessageId.value = null
         speechManager.stopSpeaking()
-        if (_chatMessages.value.none { it.fromUser }) {
-            _chatMessages.value = emptyList()
-        }
         viewModelScope.launch {
             repo.updateProfileFields(
                 mapOf(
@@ -594,12 +604,13 @@ class MainViewModel(
             text = trimmed
         )
         val historyBefore = _chatMessages.value
-        _chatMessages.value = historyBefore + userMsg
+        val afterUser = historyBefore + userMsg
+        _chatMessages.value = afterUser
+        LocalPrefsManager.saveAiChatHistory(model.activeLanguage.code, afterUser)
 
         val env = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
         val gender = env.defaultGender
         val age = TutorAgeGroup.YOUNG
-        val style = LocalPrefsManager.voiceStyle.value
         val level = CefrLevel.fromCode(model.activeProgress?.currentLevel)
         val diff = model.activeProgress?.adaptiveDifficulty ?: 1.0
 
@@ -618,7 +629,6 @@ class MainViewModel(
                     environment = env,
                     voiceGender = gender,
                     ageGroup = age,
-                    voiceStyle = style,
                     adaptiveDifficulty = diff
                 ).collect { partial ->
                     finalReply = partial
@@ -633,8 +643,7 @@ class MainViewModel(
                                 language = model.activeLanguage,
                                 voiceGender = gender,
                                 ageGroup = age,
-                                environment = env,
-                                voiceStyle = style
+                                environment = env
                             )
                         }
                     }
@@ -657,14 +666,15 @@ class MainViewModel(
                         language = model.activeLanguage,
                         voiceGender = gender,
                         ageGroup = age,
-                        environment = env,
-                        voiceStyle = style
+                        environment = env
                     )
                 } else if (!speakReply) {
                     _activeSpokenMessageId.value = null
                 }
 
-                _chatMessages.value = _chatMessages.value + tutorMsg
+                val updatedChat = _chatMessages.value + tutorMsg
+                _chatMessages.value = updatedChat
+                LocalPrefsManager.saveAiChatHistory(model.activeLanguage.code, updatedChat)
                 _aiChatState.value = AiChatState.Idle
 
                 repo.recordSkillPractice(
@@ -687,6 +697,16 @@ class MainViewModel(
         }
     }
 
+    fun startNewAiConversation(model: DashboardUiModel) {
+        activeAiJob?.cancel()
+        speechManager.stopSpeaking()
+        _aiChatState.value = AiChatState.Idle
+        _activeSpokenMessageId.value = null
+        _chatMessages.value = emptyList()
+        LocalPrefsManager.clearAiChatHistory(model.activeLanguage.code)
+        requestProactiveTutorTopic(model, speakReply = true)
+    }
+
     fun requestProactiveTutorTopic(
         model: DashboardUiModel,
         speakReply: Boolean = true
@@ -696,7 +716,6 @@ class MainViewModel(
         val env = StudyEnvironment.fromCode(model.profile.selectedEnvironment)
         val gender = env.defaultGender
         val age = TutorAgeGroup.YOUNG
-        val style = LocalPrefsManager.voiceStyle.value
         val level = CefrLevel.fromCode(model.activeProgress?.currentLevel)
         val diff = model.activeProgress?.adaptiveDifficulty ?: 1.0
         val isGreetingStart = _chatMessages.value.isEmpty()
@@ -711,7 +730,9 @@ class MainViewModel(
                 czechHint = instant.czechHint,
                 action = null
             )
-            _chatMessages.value = _chatMessages.value + tutorMsg
+            val updated = _chatMessages.value + tutorMsg
+            _chatMessages.value = updated
+            LocalPrefsManager.saveAiChatHistory(model.activeLanguage.code, updated)
             _aiChatState.value = AiChatState.Idle
             if (speakReply && tutorMsg.text.isNotBlank()) {
                 _activeSpokenMessageId.value = tutorMsg.id
@@ -720,8 +741,7 @@ class MainViewModel(
                     language = model.activeLanguage,
                     voiceGender = gender,
                     ageGroup = age,
-                    environment = env,
-                    voiceStyle = style
+                    environment = env
                 )
             }
             return
@@ -740,7 +760,6 @@ class MainViewModel(
                     environment = env,
                     voiceGender = gender,
                     ageGroup = age,
-                    voiceStyle = style,
                     adaptiveDifficulty = diff,
                     isGreetingStart = false
                 ).collect { partial ->
@@ -756,8 +775,7 @@ class MainViewModel(
                                 language = model.activeLanguage,
                                 voiceGender = gender,
                                 ageGroup = age,
-                                environment = env,
-                                voiceStyle = style
+                                environment = env
                             )
                         }
                     }
@@ -780,14 +798,15 @@ class MainViewModel(
                         language = model.activeLanguage,
                         voiceGender = gender,
                         ageGroup = age,
-                        environment = env,
-                        voiceStyle = style
+                        environment = env
                     )
                 } else if (!speakReply) {
                     _activeSpokenMessageId.value = null
                 }
 
-                _chatMessages.value = _chatMessages.value + tutorMsg
+                val updated = _chatMessages.value + tutorMsg
+                _chatMessages.value = updated
+                LocalPrefsManager.saveAiChatHistory(model.activeLanguage.code, updated)
                 _aiChatState.value = AiChatState.Idle
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI Tutor proactive topic timeout", e)

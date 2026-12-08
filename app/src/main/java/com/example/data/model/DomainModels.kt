@@ -141,16 +141,6 @@ enum class TutorAgeGroup(val code: String, val czechLabel: String) {
     }
 }
 
-enum class TutorVoiceStyle(val code: String, val czechLabel: String, val descriptionCs: String) {
-    NATURAL("NATURAL", "Přirozený rozhovor", "Čistý, klidný a přirozený mluvený projev"),
-    STORYTELLER_LISKA("STORYTELLER_LISKA", "Vypravěč (styl Pavel Liška)", "Uvolněný, hravý, lehce poetický a vřelý přednes");
-
-    companion object {
-        fun fromCode(code: String?): TutorVoiceStyle =
-            entries.firstOrNull { it.code == code } ?: NATURAL
-    }
-}
-
 enum class StudyEnvironment(
     val code: String,
     val czechTitle: String,
@@ -177,19 +167,6 @@ enum class StudyEnvironment(
         tutorEntrance = "Klára se klidně usmála do kamery a přivítala tě.",
         avatarRes = R.drawable.img_face_minimal_1796584349183
     ),
-    SCIFI(
-        code = "SCIFI",
-        czechTitle = "Zyx-9",
-        subtitle = "Sci-Fi styl",
-        tutorName = "Zyx-9",
-        shortName = "Zyx-9",
-        defaultGender = TutorVoiceGender.FEMALE,
-        defaultAge = TutorAgeGroup.YOUNG,
-        geminiVoiceMale = "Rasalgethi",
-        geminiVoiceFemale = "Erinome",
-        tutorEntrance = "Zyx-9 navázala živé spojení z můstku lodi.",
-        avatarRes = R.drawable.img_face_scifi_1796584351938
-    ),
     MOTORSPORT(
         code = "MOTORSPORT",
         czechTitle = "Marek",
@@ -202,32 +179,6 @@ enum class StudyEnvironment(
         geminiVoiceFemale = "Kore",
         tutorEntrance = "Marek se opřel o ponk v dílně a přátelsky na tebe kývl.",
         avatarRes = R.drawable.img_face_motorsport_1796584350347
-    ),
-    KIDS(
-        code = "KIDS",
-        czechTitle = "Lumi",
-        subtitle = "Hravý pohádkový styl",
-        tutorName = "Lumi",
-        shortName = "Lumi",
-        defaultGender = TutorVoiceGender.FEMALE,
-        defaultAge = TutorAgeGroup.YOUNG,
-        geminiVoiceMale = "Puck",
-        geminiVoiceFemale = "Leda",
-        tutorEntrance = "Lumi se usmála v prosluněném lese.",
-        avatarRes = R.drawable.img_face_kids_1796584350568
-    ),
-    MUSIC(
-        code = "MUSIC",
-        czechTitle = "Dan",
-        subtitle = "Hudební pohoda",
-        tutorName = "Dan",
-        shortName = "Dan",
-        defaultGender = TutorVoiceGender.MALE,
-        defaultAge = TutorAgeGroup.YOUNG,
-        geminiVoiceMale = "Fenrir",
-        geminiVoiceFemale = "Zephyr",
-        tutorEntrance = "Dan odložil kytaru a naladil se na tvůj rytmus.",
-        avatarRes = R.drawable.img_face_music_1796584351896
     );
 
     companion object {
@@ -284,6 +235,20 @@ data class LessonSentence(
     val grammarTipCs: String
 )
 
+data class LessonGrammarExample(
+    val foreignText: String,
+    val czechText: String,
+    val highlightNoteCs: String = ""
+)
+
+data class LessonGrammarExercise(
+    val promptCs: String,
+    val sentenceWithBlank: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanationCs: String
+)
+
 data class LessonUnit(
     val id: String,
     val languageCode: String,
@@ -297,7 +262,9 @@ data class LessonUnit(
     val altExplanationContextCs: String = "",
     val wordsOnly: Boolean,
     val vocabIds: List<String>,
-    val practiceSentences: List<LessonSentence> = emptyList()
+    val practiceSentences: List<LessonSentence> = emptyList(),
+    val grammarExamples: List<LessonGrammarExample> = emptyList(),
+    val grammarExercises: List<LessonGrammarExercise> = emptyList()
 )
 
 data class GrammarQuestion(

@@ -27,7 +27,6 @@ import com.example.data.model.StudyEnvironment
 import com.example.data.model.TargetLanguage
 import com.example.data.model.TutorAgeGroup
 import com.example.data.model.TutorVoiceGender
-import com.example.data.model.TutorVoiceStyle
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -222,6 +221,7 @@ class SoundAndSpeechManager(private val context: Context) {
             .replace(Regex("\\[CZ:.*?]", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
             .replace(Regex("\\[Tip CZ:.*$"), " ")
             .replace(Regex("\\*[^*]+\\*"), " ")
+            .replace(Regex("_{2,}"), " ")
             .replace("...", ", ")
             .replace("—", ", ")
             .replace(Regex("\\s+"), " ")
@@ -248,8 +248,7 @@ class SoundAndSpeechManager(private val context: Context) {
         voiceGender: TutorVoiceGender = TutorVoiceGender.FEMALE,
         ageGroup: TutorAgeGroup = TutorAgeGroup.YOUNG,
         slow: Boolean = false,
-        environment: StudyEnvironment = StudyEnvironment.MINIMAL,
-        voiceStyle: TutorVoiceStyle = LocalPrefsManager.voiceStyle.value
+        environment: StudyEnvironment = StudyEnvironment.MINIMAL
     ) {
         val cleaned = cleanTextForNaturalSpeech(text)
         if (cleaned.isBlank()) return
@@ -272,8 +271,7 @@ class SoundAndSpeechManager(private val context: Context) {
                 language = language,
                 voiceGender = voiceGender,
                 slow = slow,
-                environment = environment,
-                voiceStyle = voiceStyle
+                environment = environment
             )
             if (playedNeural) {
                 _speechPlaybackActive.value = false
@@ -298,8 +296,7 @@ class SoundAndSpeechManager(private val context: Context) {
         language: TargetLanguage,
         voiceGender: TutorVoiceGender,
         slow: Boolean,
-        environment: StudyEnvironment,
-        voiceStyle: TutorVoiceStyle
+        environment: StudyEnvironment
     ): Boolean {
         val apiKey = LocalPrefsManager.getUserGeminiApiKey().trim()
         if (apiKey.isBlank()) return false
@@ -311,11 +308,10 @@ class SoundAndSpeechManager(private val context: Context) {
                     TutorVoiceGender.FEMALE -> environment.geminiVoiceFemale
                     TutorVoiceGender.NEUTRAL -> environment.geminiVoiceFemale
                 }
-                val prompt = when {
-                    slow -> "Speak slowly, warmly, and very clearly for a beginner learner: $text"
-                    voiceStyle == TutorVoiceStyle.STORYTELLER_LISKA ->
-                        "Say this aloud in a warm, relaxed, slightly whimsical storyteller voice with gentle pauses: $text"
-                    else -> "Say this aloud in a friendly, completely natural everyday voice: $text"
+                val prompt = if (slow) {
+                    "Speak slowly, warmly, and very clearly for a beginner learner: $text"
+                } else {
+                    "Say this aloud in a friendly, completely natural everyday voice: $text"
                 }
 
                 val payload = JSONObject().apply {

@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +8,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,15 +25,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QuestionMark
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -57,12 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,7 +70,6 @@ import com.example.ui.components.PebbleCardShape
 import com.example.ui.components.SoftOrganicShape
 import com.example.ui.components.VocabCardArtwork
 import com.example.ui.components.exactPhotoForVocab
-import com.example.ui.components.iconForVocab
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.EmeraldSuccess
@@ -89,7 +77,6 @@ import kotlinx.coroutines.delay
 
 private enum class MiniGameKind(val titleCs: String, val icon: ImageVector) {
     VISUAL_BLITZ("Obrázkový blesk", Icons.Filled.Bolt),
-    PEXESO("Pexeso", Icons.Filled.GridView),
     SCRAMBLE("Skládačka vět", Icons.Filled.Extension),
     DETECTIVE("Lovec chyb", Icons.Filled.BugReport)
 }
@@ -127,7 +114,7 @@ fun GamesScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Vizuální pexeso, obrázkový kvíz a větné výzvy",
+                    text = "Obrázkový blesk, skládačka vět a lovec chyb",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -182,11 +169,6 @@ fun GamesScreen(
                     model = model,
                     onSpeak = speakWord,
                     onAnswer = { ok -> onSubmitPractice(null, 0L, 0L, ok, true) }
-                )
-                MiniGameKind.PEXESO -> VisualPexesoGame(
-                    model = model,
-                    onSpeak = speakWord,
-                    onPairMatched = { onSubmitPractice(null, 0L, 0L, true, true) }
                 )
                 MiniGameKind.SCRAMBLE -> SentenceScrambleGame(
                     model = model,
@@ -510,315 +492,6 @@ private fun VisualBlitzGame(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-private data class PexesoTile(
-    val uid: String,
-    val pairId: String,
-    val isForeignPictureTile: Boolean,
-    val vocab: VocabItem
-)
-
-@Composable
-private fun VisualPexesoGame(
-    model: DashboardUiModel,
-    onSpeak: (String) -> Unit,
-    onPairMatched: () -> Unit
-) {
-    val deck = model.vocabDeck
-    if (deck.size < 4) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Pro pexeso je potřeba alespoň 4 slovíčka.")
-        }
-        return
-    }
-
-    var boardSeed by remember(model.activeLanguage.code) { mutableIntStateOf(0) }
-    val selectedPairs = remember(model.activeLanguage.code, boardSeed, deck.size) {
-        val withPhotos = deck.filter { exactPhotoForVocab(it) != null }.shuffled()
-        val others = deck.filter { exactPhotoForVocab(it) == null }.shuffled()
-        (withPhotos + others).distinctBy { it.id }.take(4)
-    }
-    val tiles = remember(selectedPairs, boardSeed) {
-        selectedPairs.flatMap { item ->
-            listOf(
-                PexesoTile(uid = "${item.id}_pic", pairId = item.id, isForeignPictureTile = true, vocab = item),
-                PexesoTile(uid = "${item.id}_cz", pairId = item.id, isForeignPictureTile = false, vocab = item)
-            )
-        }.shuffled()
-    }
-
-    var firstFlippedIdx by remember(boardSeed, model.activeLanguage.code) { mutableStateOf<Int?>(null) }
-    var secondFlippedIdx by remember(boardSeed, model.activeLanguage.code) { mutableStateOf<Int?>(null) }
-    val matchedPairIds = remember(boardSeed, model.activeLanguage.code) { mutableStateListOf<String>() }
-    var moves by remember(boardSeed, model.activeLanguage.code) { mutableIntStateOf(0) }
-    var isCheckingMismatch by remember(boardSeed, model.activeLanguage.code) { mutableStateOf(false) }
-
-    LaunchedEffect(firstFlippedIdx, secondFlippedIdx) {
-        val a = firstFlippedIdx
-        val b = secondFlippedIdx
-        if (a != null && b != null) {
-            val tileA = tiles[a]
-            val tileB = tiles[b]
-            moves++
-            if (tileA.pairId == tileB.pairId) {
-                matchedPairIds.add(tileA.pairId)
-                firstFlippedIdx = null
-                secondFlippedIdx = null
-                onPairMatched()
-            } else {
-                isCheckingMismatch = true
-                delay(700L)
-                firstFlippedIdx = null
-                secondFlippedIdx = null
-                isCheckingMismatch = false
-            }
-        }
-    }
-
-    val allSolved = matchedPairIds.size == selectedPairs.size
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = PebbleCardShape,
-        tonalElevation = 4.dp,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Obrázkové Pexeso",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Spáruj obrázek se slovem a jeho českým významem",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Surface(
-                    color = EmeraldSuccess.copy(alpha = 0.14f),
-                    shape = CircleShape
-                ) {
-                    Text(
-                        text = "${matchedPairIds.size}/${selectedPairs.size} • $moves tahů",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldSuccess,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-
-            if (allSolved) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = EmeraldSuccess,
-                            modifier = Modifier.size(56.dp)
-                        )
-                        Text(
-                            text = "Skvělá paměť!",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Všechny ${selectedPairs.size} páry jsi spojil na $moves tahů.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = { boardSeed++ },
-                            shape = CircleShape,
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Nová sada karet")
-                        }
-                    }
-                }
-            } else {
-                // 4 rows x 2 columns fit cleanly inside viewport with zero scroll
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for (row in 0 until 4) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            for (col in 0 until 2) {
-                                val index = row * 2 + col
-                                val tile = tiles[index]
-                                val isMatched = matchedPairIds.contains(tile.pairId)
-                                val isFlipped = isMatched || firstFlippedIdx == index || secondFlippedIdx == index
-
-                                PexesoCardTile(
-                                    tile = tile,
-                                    isFlipped = isFlipped,
-                                    isMatched = isMatched,
-                                    onClick = {
-                                        if (!isFlipped && !isCheckingMismatch) {
-                                            if (tile.isForeignPictureTile) {
-                                                onSpeak(tile.vocab.foreignText)
-                                            }
-                                            if (firstFlippedIdx == null) {
-                                                firstFlippedIdx = index
-                                            } else if (secondFlippedIdx == null && firstFlippedIdx != index) {
-                                                secondFlippedIdx = index
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxSize()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PexesoCardTile(
-    tile: PexesoTile,
-    isFlipped: Boolean,
-    isMatched: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isMatched -> EmeraldSuccess.copy(alpha = 0.14f)
-            isFlipped -> MaterialTheme.colorScheme.surface
-            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        },
-        label = "pexeso_bg"
-    )
-    val borderColor = when {
-        isMatched -> EmeraldSuccess
-        isFlipped -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-    }
-
-    Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(if (isMatched || isFlipped) 2.dp else 1.dp, borderColor),
-        tonalElevation = if (isFlipped) 3.dp else 1.dp,
-        modifier = modifier.clickable(enabled = !isFlipped, onClick = onClick)
-    ) {
-        if (!isFlipped) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Icon(
-                        imageVector = if (tile.isForeignPictureTile) Icons.Filled.Image else Icons.Filled.QuestionMark,
-                        contentDescription = "Otočit kartu",
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        } else if (tile.isForeignPictureTile) {
-            val photoRes = exactPhotoForVocab(tile.vocab)
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (photoRes != null) {
-                    Image(
-                        painter = painterResource(id = photoRes),
-                        contentDescription = tile.vocab.foreignText,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = iconForVocab(tile.vocab),
-                            contentDescription = tile.vocab.foreignText,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = tile.vocab.foreignText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        } else {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "CZ",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = tile.vocab.czech,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        color = if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

@@ -85,7 +85,8 @@ import com.example.ui.theme.EmeraldSuccess
 private enum class GuidedStage {
     INTRO_WORDS,
     MATCHING_PAIRS,
-    REFRESH_WORDS,
+    GRAMMAR_EXPLAIN,
+    GRAMMAR_PRACTICE,
     BUILD_SENTENCES
 }
 
@@ -163,7 +164,7 @@ fun GuidedLessonPane(
         val byId = deck.associateBy { it.id }
         unit.vocabIds.mapNotNull { byId[it] }.ifEmpty { deck.take(5) }
     }
-    val refreshWords = remember(unit.id, units, deck) {
+    val priorReviewWords = remember(unit.id, units, deck) {
         if (unit.lessonNumber < 2) emptyList()
         else {
             val priorIds = units
@@ -181,6 +182,32 @@ fun GuidedLessonPane(
             ).take(3)
         }
     }
+    val priorReviewIds = remember(priorReviewWords) { priorReviewWords.map { it.id }.toSet() }
+    val matchingPages = remember(unit.id, unitWords, priorReviewWords) {
+        val pool = (unitWords + priorReviewWords).distinctBy { it.id }
+        if (pool.size <= 5) {
+            listOf(pool)
+        } else {
+            val pageSize = ((pool.size + 1) / 2).coerceIn(3, 5)
+            pool.chunked(pageSize)
+        }
+    }
+    val grammarExercises = remember(unit.id, unitWords) {
+        unit.grammarExercises.ifEmpty {
+            unitWords.take(2).map { w ->
+                com.example.data.model.LessonGrammarExercise(
+                    promptCs = "Vyber správný cizí tvar pro význam „${w.czech}“:",
+                    sentenceWithBlank = "____ (${w.czech})",
+                    options = (unitWords.filter { it.id != w.id }.take(2).map { it.foreignText } + w.foreignText).shuffled(),
+                    correctIndex = -1, // resolved below if synthesized
+                    explanationCs = "„${w.foreignText}“ znamená „${w.czech}“."
+                ).let { ex ->
+                    val correctIdx = ex.options.indexOf(w.foreignText).coerceAtLeast(0)
+                    ex.copy(correctIndex = correctIdx)
+                }
+            }
+        }
+    }
 
     val restoreFromCheckpoint = savedCheckpoint != null &&
         savedCheckpoint.unitId == unit.id &&
@@ -194,14 +221,22 @@ fun GuidedLessonPane(
     }
     var stage by remember(unit.id) {
         val initial = if (restoreFromCheckpoint) {
-            val parsed = GuidedStage.entries.firstOrNull { it.name == savedCheckpoint!!.stageName } ?: GuidedStage.INTRO_WORDS
-            if (parsed == GuidedStage.REFRESH_WORDS && refreshWords.isEmpty()) GuidedStage.INTRO_WORDS else parsed
+            when (savedCheckpoint!!.stageName) {
+                "REFRESH_WORDS" -> GuidedStage.MATCHING_PAIRS
+                else -> GuidedStage.entries.firstOrNull { it.name == savedCheckpoint.stageName } ?: GuidedStage.INTRO_WORDS
+            }
         } else GuidedStage.INTRO_WORDS
         mutableStateOf(initial)
     }
-    var refreshIndex by remember(unit.id) {
-        val initial = if (restoreFromCheckpoint && stage == GuidedStage.REFRESH_WORDS) {
-            savedCheckpoint!!.sentenceIndex.coerceIn(0, (refreshWords.size - 1).coerceAtLeast(0))
+    var matchingPage by remember(unit.id) {
+        val initial = if (restoreFromCheckpoint && stage == GuidedStage.MATCHING_PAIRS) {
+            savedCheckpoint!!.sentenceIndex.coerceIn(0, (matchingPages.size - 1).coerceAtLeast(0))
+        } else 0
+        mutableIntStateOf(initial)
+    }
+    var grammarExIndex by remember(unit.id) {
+        val initial = if (restoreFromCheckpoint && stage == GuidedStage.GRAMMAR_PRACTICE) {
+            savedCheckpoint!!.sentenceIndex.coerceIn(0, (grammarExercises.size - 1).coerceAtLeast(0))
         } else 0
         mutableIntStateOf(initial)
     }
@@ -220,12 +255,17 @@ fun GuidedLessonPane(
     var recordedFinish by remember(unit.id) { mutableStateOf(false) }
 
     // Persist active lesson position continuously so returning to Výuka resumes right here
-    LaunchedEffect(unit.id, stage, wordIndex, refreshIndex, sentenceIndex, unitFinished) {
+    LaunchedEffect(unit.id, stage, wordIndex, matchingPage, grammarExIndex, sentenceIndex, unitFinished) {
         if (!unitFinished) {
             if (pendingFreshStartUnitId == unit.id) {
                 pendingFreshStartUnitId = null
             }
-            val subIdx = if (stage == GuidedStage.REFRESH_WORDS) refreshIndex else sentenceIndex
+            val subIdx = when (stage) {
+                GuidedStage.MATCHING_PAIRS -> matchingPage
+                GuidedStage.GRAMMAR_PRACTICE -> grammarExIndex
+                GuidedStage.BUILD_SENTENCES -> sentenceIndex
+                else -> 0
+            }
             onSaveCheckpoint(unit.id, stage.name, wordIndex, subIdx)
         }
     }
@@ -241,11 +281,26 @@ fun GuidedLessonPane(
         }
     }
 
+    val grammarExplanationBody = when (teachingStyle) {
+        TeachingStyle.STRUCTURAL -> unit.grammarRuleExplanationCs
+        TeachingStyle.ANALOGY_CZ -> unit.altExplanationAnalogyCs.ifBlank {
+            "Lidově a intuitivně: ${unit.grammarRuleExplanationCs}"
+        }
+        TeachingStyle.CONTEXT_DRILL -> unit.altExplanationContextCs.ifBlank {
+            unit.grammarExamples.take(2)
+                .joinToString(" • ") { "${it.foreignText} (${it.czechText})" }
+                .ifBlank {
+                    unit.practiceSentences.take(2)
+                        .joinToString(" • ") { "${it.foreignText} (${it.czechText})" }
+                }
+        }
+    }
+
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Sequential Lesson Banner + 1-tap Grammar Drawer (no L1/L2/L3 switcher)
+        // Sequential Lesson Banner + 1-tap Grammar Drawer
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = SoftOrganicShape,
@@ -269,9 +324,14 @@ fun GuidedLessonPane(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Gramatika: ${unit.grammarRuleTitleCs}",
+                        text = if (stage == GuidedStage.INTRO_WORDS || stage == GuidedStage.MATCHING_PAIRS) {
+                            "1. část: Slovíčka a spojovačka"
+                        } else {
+                            "2. část: Gramatika — ${unit.grammarRuleTitleCs}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -378,10 +438,10 @@ fun GuidedLessonPane(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = if (unit.wordsOnly) {
-                                "Skvělý start! Umíš prvních 5 základních slov i jejich spojovačku. V další lekci z nich začneš tvořit první věty."
+                            text = if (unit.wordsOnly || unit.practiceSentences.isEmpty()) {
+                                "Skvělá práce! Zvládl jsi slovíčka, spojovačku, gramatický výklad i doplňovací cvičení."
                             } else {
-                                "Prošel jsi slovíčka, spojovačku i stavbu vět pouze z osvojené slovní zásoby."
+                                "Prošel jsi slovíčka, smíšenou spojovačku, gramatická cvičení i stavbu vět pouze ze známých slov."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -394,7 +454,8 @@ fun GuidedLessonPane(
                             OutlinedButton(
                                 onClick = {
                                     wordIndex = 0
-                                    refreshIndex = 0
+                                    matchingPage = 0
+                                    grammarExIndex = 0
                                     sentenceIndex = 0
                                     stage = GuidedStage.INTRO_WORDS
                                     unitFinished = false
@@ -416,7 +477,8 @@ fun GuidedLessonPane(
                                     onClick = {
                                         selectedUnitIdx++
                                         wordIndex = 0
-                                        refreshIndex = 0
+                                        matchingPage = 0
+                                        grammarExIndex = 0
                                         sentenceIndex = 0
                                         stage = GuidedStage.INTRO_WORDS
                                         unitFinished = false
@@ -440,12 +502,14 @@ fun GuidedLessonPane(
                 }
             }
         } else {
-            val totalSteps = unitWords.size + 1 + refreshWords.size + if (unit.wordsOnly) 0 else unit.practiceSentences.size
+            val sentenceSteps = if (unit.wordsOnly) 0 else unit.practiceSentences.size
+            val totalSteps = unitWords.size + matchingPages.size + 1 + grammarExercises.size + sentenceSteps
             val completedSteps = when (stage) {
                 GuidedStage.INTRO_WORDS -> wordIndex + 1
-                GuidedStage.MATCHING_PAIRS -> unitWords.size + 1
-                GuidedStage.REFRESH_WORDS -> unitWords.size + 2 + refreshIndex
-                GuidedStage.BUILD_SENTENCES -> unitWords.size + 1 + refreshWords.size + 1 + sentenceIndex
+                GuidedStage.MATCHING_PAIRS -> unitWords.size + matchingPage + 1
+                GuidedStage.GRAMMAR_EXPLAIN -> unitWords.size + matchingPages.size + 1
+                GuidedStage.GRAMMAR_PRACTICE -> unitWords.size + matchingPages.size + 1 + grammarExIndex + 1
+                GuidedStage.BUILD_SENTENCES -> unitWords.size + matchingPages.size + 1 + grammarExercises.size + sentenceIndex + 1
             }
             val animatedProgress by animateFloatAsState(
                 targetValue = (completedSteps.toFloat() / totalSteps.coerceAtLeast(1)).coerceIn(0f, 1f),
@@ -467,7 +531,7 @@ fun GuidedLessonPane(
                     Icon(
                         when (stage) {
                             GuidedStage.MATCHING_PAIRS -> Icons.Filled.Link
-                            GuidedStage.REFRESH_WORDS -> Icons.Filled.Replay
+                            GuidedStage.GRAMMAR_EXPLAIN, GuidedStage.GRAMMAR_PRACTICE -> Icons.AutoMirrored.Filled.MenuBook
                             else -> Icons.Filled.AutoAwesome
                         },
                         contentDescription = null,
@@ -477,10 +541,15 @@ fun GuidedLessonPane(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = when (stage) {
-                                GuidedStage.INTRO_WORDS -> "Slovíčko ${wordIndex + 1}/${unitWords.size} • Poslouchej a zapamatuj si"
-                                GuidedStage.MATCHING_PAIRS -> "Spojovačka • Přiřaď ${unitWords.size} slovíček k překladu"
-                                GuidedStage.REFRESH_WORDS -> "Osvěžení slovíček • ${refreshIndex + 1}/${refreshWords.size} z dřívějších lekcí"
-                                GuidedStage.BUILD_SENTENCES -> "Věty ze známých slov • ${sentenceIndex + 1}/${unit.practiceSentences.size}"
+                                GuidedStage.INTRO_WORDS -> "1. část • Slovíčko ${wordIndex + 1}/${unitWords.size}"
+                                GuidedStage.MATCHING_PAIRS -> if (priorReviewWords.isNotEmpty()) {
+                                    "1. část • Spojovačka ${matchingPage + 1}/${matchingPages.size} (i ze starších lekcí)"
+                                } else {
+                                    "1. část • Spojovačka ${matchingPage + 1}/${matchingPages.size}"
+                                }
+                                GuidedStage.GRAMMAR_EXPLAIN -> "2. část • Výklad gramatiky s příklady"
+                                GuidedStage.GRAMMAR_PRACTICE -> "2. část • Cvičení gramatiky ${grammarExIndex + 1}/${grammarExercises.size}"
+                                GuidedStage.BUILD_SENTENCES -> "2. část • Stavba vět ${sentenceIndex + 1}/${unit.practiceSentences.size}"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -509,7 +578,7 @@ fun GuidedLessonPane(
                 val artHeight = if (compactHeight) 80.dp else 108.dp
 
                 AnimatedContent(
-                    targetState = Triple(unit.id, stage, Triple(wordIndex, refreshIndex, sentenceIndex)),
+                    targetState = Triple(unit.id, stage, Triple(wordIndex, matchingPage, grammarExIndex * 100 + sentenceIndex)),
                     modifier = Modifier.fillMaxSize(),
                     label = "guided_step"
                 ) { (_, currentStage, indices) ->
@@ -541,7 +610,7 @@ fun GuidedLessonPane(
                                             .fillMaxWidth()
                                             .verticalScroll(rememberScrollState()),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
                                             text = card.foreignText,
@@ -557,21 +626,38 @@ fun GuidedLessonPane(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        // High-contrast Czech meaning pill for unmistakable legibility
                                         Surface(
-                                            color = EmeraldSuccess.copy(alpha = 0.14f),
-                                            shape = CircleShape
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(
+                                                1.5.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 6.dp)
                                         ) {
-                                            Text(
-                                                text = card.czech,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = EmeraldSuccess,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
-                                            )
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "ČESKÝ VÝZNAM",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = card.czech,
+                                                    style = MaterialTheme.typography.headlineSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
                                         }
                                         if (card.grammarForms.isNotEmpty()) {
                                             Surface(
-                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f),
                                                 shape = RoundedCornerShape(14.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -628,16 +714,6 @@ fun GuidedLessonPane(
                                                 }
                                             }
                                         }
-                                        if (card.grammarNoteCs.isNotBlank()) {
-                                            Text(
-                                                text = card.grammarNoteCs,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
                                     }
 
                                     Column(
@@ -675,6 +751,7 @@ fun GuidedLessonPane(
                                                 if (wordIndex + 1 < unitWords.size) {
                                                     wordIndex++
                                                 } else {
+                                                    matchingPage = 0
                                                     stage = GuidedStage.MATCHING_PAIRS
                                                 }
                                             },
@@ -686,7 +763,7 @@ fun GuidedLessonPane(
                                         ) {
                                             Text(
                                                 if (wordIndex + 1 < unitWords.size) "Další slovíčko"
-                                                else "Spustit spojovačku (${unitWords.size} slov)"
+                                                else "Spustit spojovačku"
                                             )
                                             Spacer(Modifier.width(6.dp))
                                             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -697,11 +774,13 @@ fun GuidedLessonPane(
                         }
 
                         GuidedStage.MATCHING_PAIRS -> {
-                            val leftWords = remember(unit.id) { unitWords.shuffled() }
-                            val rightWords = remember(unit.id) { unitWords.shuffled() }
-                            var selectedLeftId by remember(unit.id) { mutableStateOf<String?>(null) }
-                            val matchedIds = remember(unit.id) { mutableStateListOf<String>() }
-                            var mismatchMessage by remember(unit.id) { mutableStateOf<String?>(null) }
+                            val pageIdx = indices.second.coerceIn(0, (matchingPages.size - 1).coerceAtLeast(0))
+                            val pageWords = matchingPages[pageIdx]
+                            val leftWords = remember(unit.id, pageIdx) { pageWords.shuffled() }
+                            val rightWords = remember(unit.id, pageIdx) { pageWords.shuffled() }
+                            var selectedLeftId by remember(unit.id, pageIdx) { mutableStateOf<String?>(null) }
+                            val matchedIds = remember(unit.id, pageIdx) { mutableStateListOf<String>() }
+                            var mismatchMessage by remember(unit.id, pageIdx) { mutableStateOf<String?>(null) }
 
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
@@ -717,7 +796,11 @@ fun GuidedLessonPane(
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = "Spojovačka slovíček",
+                                            text = if (priorReviewWords.isNotEmpty()) {
+                                                "Smíšená spojovačka (nová i dřívější slovíčka)"
+                                            } else {
+                                                "Spojovačka slovíček"
+                                            },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -744,6 +827,7 @@ fun GuidedLessonPane(
                                             leftWords.forEach { item ->
                                                 val isMatched = matchedIds.contains(item.id)
                                                 val isSelected = selectedLeftId == item.id
+                                                val isPrior = item.id in priorReviewIds
                                                 Surface(
                                                     color = when {
                                                         isMatched -> EmeraldSuccess.copy(alpha = 0.16f)
@@ -769,16 +853,27 @@ fun GuidedLessonPane(
                                                         }
                                                         .testTag("match_left_${item.id}")
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center,
+                                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                                    ) {
                                                         Text(
                                                             text = item.foreignText,
                                                             style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontWeight = FontWeight.Bold,
                                                             textAlign = TextAlign.Center,
                                                             color = if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
                                                             maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
+                                                        if (isPrior) {
+                                                            Text(
+                                                                text = "z dřívějška",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -794,11 +889,11 @@ fun GuidedLessonPane(
                                                 val isMatched = matchedIds.contains(item.id)
                                                 Surface(
                                                     color = if (isMatched) EmeraldSuccess.copy(alpha = 0.16f)
-                                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
                                                     shape = RoundedCornerShape(14.dp),
                                                     border = BorderStroke(
                                                         1.dp,
-                                                        if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                                        if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                                     ),
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -812,7 +907,7 @@ fun GuidedLessonPane(
                                                                 onWordMastered(item, 5)
                                                             } else {
                                                                 sessionMistakes++
-                                                                val wrongItem = unitWords.firstOrNull { it.id == leftId } ?: item
+                                                                val wrongItem = pageWords.firstOrNull { it.id == leftId } ?: item
                                                                 lastMistakeContext = "Záměna dvojice: '${wrongItem.foreignText}' (${wrongItem.czech}) vs. '${item.czech}'"
                                                                 mismatchMessage = "To není správná dvojice, zkus to znovu."
                                                                 onWordMastered(wrongItem, 2)
@@ -823,10 +918,10 @@ fun GuidedLessonPane(
                                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                                                         Text(
                                                             text = item.czech,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = FontWeight.Medium,
+                                                            style = MaterialTheme.typography.bodyLarge,
+                                                            fontWeight = FontWeight.Bold,
                                                             textAlign = TextAlign.Center,
-                                                            color = if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.onSurface,
+                                                            color = if (isMatched) EmeraldSuccess else MaterialTheme.colorScheme.onPrimaryContainer,
                                                             maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -836,17 +931,13 @@ fun GuidedLessonPane(
                                         }
                                     }
 
-                                    if (matchedIds.size == unitWords.size) {
+                                    if (matchedIds.size == pageWords.size) {
                                         Button(
                                             onClick = {
-                                                if (refreshWords.isNotEmpty()) {
-                                                    refreshIndex = 0
-                                                    stage = GuidedStage.REFRESH_WORDS
-                                                } else if (unit.wordsOnly || unit.practiceSentences.isEmpty()) {
-                                                    unitFinished = true
+                                                if (matchingPage + 1 < matchingPages.size) {
+                                                    matchingPage++
                                                 } else {
-                                                    sentenceIndex = 0
-                                                    stage = GuidedStage.BUILD_SENTENCES
+                                                    stage = GuidedStage.GRAMMAR_EXPLAIN
                                                 }
                                             },
                                             shape = CircleShape,
@@ -856,10 +947,10 @@ fun GuidedLessonPane(
                                                 .testTag("matching_continue_button")
                                         ) {
                                             Text(
-                                                when {
-                                                    refreshWords.isNotEmpty() -> "Osvěžit starší slovíčka (${refreshWords.size})"
-                                                    unit.wordsOnly || unit.practiceSentences.isEmpty() -> "Dokončit lekci"
-                                                    else -> "Skládat věty ze známých slov"
+                                                if (matchingPage + 1 < matchingPages.size) {
+                                                    "Další sada (${matchingPage + 2}/${matchingPages.size})"
+                                                } else {
+                                                    "Pokračovat na gramatiku"
                                                 }
                                             )
                                             Spacer(Modifier.width(6.dp))
@@ -867,7 +958,7 @@ fun GuidedLessonPane(
                                         }
                                     } else {
                                         Text(
-                                            text = "Spojeno ${matchedIds.size} z ${unitWords.size}",
+                                            text = "Spojeno ${matchedIds.size} z ${pageWords.size}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -877,162 +968,332 @@ fun GuidedLessonPane(
                             }
                         }
 
-                        GuidedStage.REFRESH_WORDS -> {
-                            val reviewCard = refreshWords[indices.second.coerceIn(0, (refreshWords.size - 1).coerceAtLeast(0))]
-                            var answerRevealed by remember(reviewCard.id) { mutableStateOf(false) }
-
-                            LaunchedEffect(reviewCard.id) {
-                                onSpeak(reviewCard.foreignText, false)
-                            }
-
+                        GuidedStage.GRAMMAR_EXPLAIN -> {
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = SoftOrganicShape,
                                 tonalElevation = 4.dp,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(14.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = CircleShape
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Replay,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = "Osvěžení z dřívější lekce",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
-                                    }
-
-                                    VocabCardArtwork(item = reviewCard, height = artHeight)
-
                                     Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Text(
-                                            text = reviewCard.foreignText,
-                                            style = if (compactHeight) MaterialTheme.typography.headlineSmall
-                                            else MaterialTheme.typography.headlineLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        OutlinedButton(
-                                            onClick = { onSpeak(reviewCard.foreignText, false) },
-                                            shape = CircleShape,
-                                            modifier = Modifier.height(40.dp)
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = CircleShape
                                         ) {
-                                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Vyslovit")
-                                        }
-                                        if (answerRevealed) {
-                                            Surface(
-                                                color = EmeraldSuccess.copy(alpha = 0.14f),
-                                                shape = CircleShape
-                                            ) {
-                                                Text(
-                                                    text = reviewCard.czech,
-                                                    style = MaterialTheme.typography.titleLarge,
-                                                    color = EmeraldSuccess,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                            if (reviewCard.grammarForms.isNotEmpty()) {
-                                                Text(
-                                                    text = reviewCard.grammarForms.take(3).joinToString(" • "),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        } else {
                                             Text(
-                                                text = "Zkus si vzpomenout na český překlad.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                textAlign = TextAlign.Center
+                                                text = "2. ČÁST • GRAMATIKA",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                             )
                                         }
-                                    }
-
-                                    if (!answerRevealed) {
-                                        Button(
-                                            onClick = { answerRevealed = true },
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("refresh_reveal_button")
+                                        Text(
+                                            text = unit.grammarRuleTitleCs,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text("Zobrazit překlad")
+                                            TeachingStyle.entries.forEach { style ->
+                                                FilterChip(
+                                                    selected = style == teachingStyle,
+                                                    onClick = { onSelectTeachingStyle(style) },
+                                                    shape = CircleShape,
+                                                    label = { Text(style.czechTitle, style = MaterialTheme.typography.labelMedium) }
+                                                )
+                                            }
                                         }
-                                    } else {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
+                                            Text(
+                                                text = grammarExplanationBody,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                modifier = Modifier.padding(14.dp)
+                                            )
+                                        }
+
+                                        if (unit.grammarExamples.isNotEmpty()) {
+                                            Text(
+                                                text = "Příklady se známými slovíčky (klepni pro poslech):",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            unit.grammarExamples.forEach { example ->
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { onSpeak(example.foreignText, false) }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.VolumeUp,
+                                                            contentDescription = "Přehrát příklad",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                text = example.foreignText,
+                                                                style = MaterialTheme.typography.bodyLarge,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Text(
+                                                                text = example.czechText,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                            if (example.highlightNoteCs.isNotBlank()) {
+                                                                Text(
+                                                                    text = example.highlightNoteCs,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (hasApiKey) {
                                             OutlinedButton(
                                                 onClick = {
-                                                    onWordMastered(reviewCard, 2)
-                                                    if (refreshIndex + 1 < refreshWords.size) {
-                                                        refreshIndex++
-                                                    } else if (unit.wordsOnly || unit.practiceSentences.isEmpty()) {
-                                                        unitFinished = true
-                                                    } else {
-                                                        sentenceIndex = 0
-                                                        stage = GuidedStage.BUILD_SENTENCES
-                                                    }
+                                                    showExplainDialog = true
+                                                    onRequestAiExplain(
+                                                        unit.level,
+                                                        unit.grammarRuleTitleCs,
+                                                        lastMistakeContext.ifBlank { unit.grammarRuleExplanationCs },
+                                                        teachingStyle
+                                                    )
                                                 },
                                                 shape = CircleShape,
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("refresh_again_button")
+                                                    .fillMaxWidth()
+                                                    .height(42.dp)
                                             ) {
-                                                Text("Zopakovat", maxLines = 1)
+                                                Icon(Icons.Filled.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Vysvětlit jinak pomocí AI")
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(Modifier.height(8.dp))
+
+                                    Button(
+                                        onClick = {
+                                            grammarExIndex = 0
+                                            stage = GuidedStage.GRAMMAR_PRACTICE
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("grammar_explain_continue_button")
+                                    ) {
+                                        Text("Procvičit gramatiku (${grammarExercises.size})")
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        GuidedStage.GRAMMAR_PRACTICE -> {
+                            val exIdx = grammarExIndex.coerceIn(0, (grammarExercises.size - 1).coerceAtLeast(0))
+                            val ex = grammarExercises[exIdx]
+                            var selectedOption by remember(unit.id, exIdx) { mutableStateOf<Int?>(null) }
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = SoftOrganicShape,
+                                tonalElevation = 4.dp,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    val blankRegex = remember { Regex("_{2,}") }
+                                    val hasBlank = blankRegex.containsMatchIn(ex.sentenceWithBlank)
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = CircleShape
+                                        ) {
+                                            Text(
+                                                text = "CVIČENÍ GRAMATIKY ${exIdx + 1}/${grammarExercises.size}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = ex.promptCs,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        val renderedSentence = if (selectedOption != null) {
+                                            val chosenWord = ex.options.getOrNull(selectedOption!!) ?: ""
+                                            if (hasBlank) {
+                                                ex.sentenceWithBlank.replace(blankRegex, chosenWord)
+                                            } else {
+                                                "${ex.sentenceWithBlank} $chosenWord"
+                                            }
+                                        } else {
+                                            ex.sentenceWithBlank
+                                        }
+                                        Text(
+                                            text = renderedSentence,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ex.options.forEachIndexed { optIdx, optText ->
+                                            val isPicked = selectedOption == optIdx
+                                            val isRight = optIdx == ex.correctIndex
+                                            val bgColor = when {
+                                                selectedOption == null -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                                isRight -> EmeraldSuccess.copy(alpha = 0.16f)
+                                                isPicked -> CoralError.copy(alpha = 0.16f)
+                                                else -> MaterialTheme.colorScheme.surface
+                                            }
+                                            val borderCol = when {
+                                                selectedOption == null -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                                isRight -> EmeraldSuccess
+                                                isPicked -> CoralError
+                                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                            }
+                                            Surface(
+                                                color = bgColor,
+                                                shape = CircleShape,
+                                                border = BorderStroke(if (isPicked || (selectedOption != null && isRight)) 2.dp else 1.dp, borderCol),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .clickable(enabled = selectedOption == null) {
+                                                        selectedOption = optIdx
+                                                        val ok = optIdx == ex.correctIndex
+                                                        val correctWord = ex.options.getOrNull(ex.correctIndex) ?: optText
+                                                        if (!ok) {
+                                                            sessionMistakes++
+                                                            lastMistakeContext = "Chyba ve cvičení '${ex.sentenceWithBlank}': vybral '$optText' místo '$correctWord'"
+                                                        }
+                                                        val spokenSentence = if (hasBlank) {
+                                                            ex.sentenceWithBlank.replace(blankRegex, correctWord).replace("...", "").trim()
+                                                        } else {
+                                                            correctWord
+                                                        }
+                                                        if (spokenSentence.isNotBlank() && !blankRegex.containsMatchIn(spokenSentence)) {
+                                                            onSpeak(spokenSentence, false)
+                                                        }
+                                                    }
+                                                    .testTag("grammar_ex_opt_$optIdx")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                                    Text(
+                                                        text = optText,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = when {
+                                                            selectedOption != null && isRight -> EmeraldSuccess
+                                                            selectedOption != null && isPicked -> CoralError
+                                                            else -> MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (selectedOption != null) {
+                                        val ok = selectedOption == ex.correctIndex
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Surface(
+                                                color = (if (ok) EmeraldSuccess else AmberGold).copy(alpha = 0.15f),
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = if (ok) "Správně! ${ex.explanationCs}" else "Pozor: ${ex.explanationCs}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(10.dp),
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                             Button(
                                                 onClick = {
-                                                    onWordMastered(reviewCard, 5)
-                                                    if (refreshIndex + 1 < refreshWords.size) {
-                                                        refreshIndex++
-                                                    } else if (unit.wordsOnly || unit.practiceSentences.isEmpty()) {
-                                                        unitFinished = true
-                                                    } else {
+                                                    if (grammarExIndex + 1 < grammarExercises.size) {
+                                                        grammarExIndex++
+                                                    } else if (!unit.wordsOnly && unit.practiceSentences.isNotEmpty()) {
                                                         sentenceIndex = 0
                                                         stage = GuidedStage.BUILD_SENTENCES
+                                                    } else {
+                                                        unitFinished = true
                                                     }
                                                 },
                                                 shape = CircleShape,
                                                 modifier = Modifier
-                                                    .weight(1f)
+                                                    .fillMaxWidth()
                                                     .height(48.dp)
-                                                    .testTag("refresh_known_button")
+                                                    .testTag("grammar_ex_next_button")
                                             ) {
-                                                Text("Pamatuju si", maxLines = 1)
+                                                Text(
+                                                    when {
+                                                        grammarExIndex + 1 < grammarExercises.size -> "Další cvičení"
+                                                        !unit.wordsOnly && unit.practiceSentences.isNotEmpty() -> "Skládat věty ze známých slov"
+                                                        else -> "Dokončit lekci"
+                                                    }
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                                             }
                                         }
+                                    } else {
+                                        Text(
+                                            text = "Vyber správné slovo nebo koncovku do mezery.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                        )
                                     }
                                 }
                             }
@@ -1040,7 +1301,8 @@ fun GuidedLessonPane(
 
                         GuidedStage.BUILD_SENTENCES -> {
                             val sentences = unit.practiceSentences
-                            val sentence = sentences[indices.third.coerceIn(0, (sentences.size - 1).coerceAtLeast(0))]
+                            val sIdx = sentenceIndex.coerceIn(0, (sentences.size - 1).coerceAtLeast(0))
+                            val sentence = sentences[sIdx]
                             val targetWords = remember(sentence.foreignText) {
                                 sentence.foreignText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
                             }
@@ -1267,17 +1529,6 @@ fun GuidedLessonPane(
     }
 
     if (showGrammarSheet) {
-        val explanationBody = when (teachingStyle) {
-            TeachingStyle.STRUCTURAL -> unit.grammarRuleExplanationCs
-            TeachingStyle.ANALOGY_CZ -> unit.altExplanationAnalogyCs.ifBlank {
-                "Lidově a intuitivně: ${unit.grammarRuleExplanationCs}"
-            }
-            TeachingStyle.CONTEXT_DRILL -> unit.altExplanationContextCs.ifBlank {
-                unit.practiceSentences.take(2)
-                    .joinToString(" • ") { "${it.foreignText} (${it.czechText})" }
-                    .ifBlank { unitWords.take(3).joinToString(" • ") { "${it.foreignText} = ${it.czech}" } }
-            }
-        }
         ModalBottomSheet(onDismissRequest = { showGrammarSheet = false }) {
             Column(
                 modifier = Modifier
@@ -1317,7 +1568,7 @@ fun GuidedLessonPane(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = explanationBody,
+                        text = grammarExplanationBody,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.padding(14.dp)
                     )

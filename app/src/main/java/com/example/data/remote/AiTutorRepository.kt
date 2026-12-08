@@ -8,7 +8,6 @@ import com.example.data.model.TargetLanguage
 import com.example.data.model.TeachingStyle
 import com.example.data.model.TutorAgeGroup
 import com.example.data.model.TutorVoiceGender
-import com.example.data.model.TutorVoiceStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -26,6 +25,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -36,8 +37,10 @@ private const val FALLBACK_TIMEOUT_MS = 18_000L
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 private val DEFAULT_MODELS = listOf(
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.5-flash"
+    "gemini-2.5-flash",
+    "gemini-flash-latest",
+    "gemini-3-flash-preview",
+    "gemini-2.0-flash"
 )
 
 enum class TutorAction(
@@ -48,13 +51,6 @@ enum class TutorAction(
     SPIT("SPIT", StudyEnvironment.MOTORSPORT, "Marek si frajersky odplivl stranou!"),
     REV("REV", StudyEnvironment.MOTORSPORT, "Marek protúroval motor své mašiny — vrůůům!"),
     WINK("WINK", StudyEnvironment.MOTORSPORT, "Marek na tebe spiklenecky mrkl."),
-    MAGIC("MAGIC", StudyEnvironment.KIDS, "Lumi mávla hůlkou a vykouzlila zlaté jiskry!"),
-    BUTTERFLY("BUTTERFLY", StudyEnvironment.KIDS, "Lumi vyčarovala svítícího motýlka!"),
-    GIGGLE("GIGGLE", StudyEnvironment.KIDS, "Lumi se zasmála a rozvířila kouzelný prach!"),
-    SCAN("SCAN", StudyEnvironment.SCIFI, "Zyx-9 zapnula laserový hologram lodi!"),
-    WARP("WARP", StudyEnvironment.SCIFI, "Zyx-9 přepnula motory na hyperpohon!"),
-    GUITAR("GUITAR", StudyEnvironment.MUSIC, "Dan brnknul ostrý akord na kytaru!"),
-    ROCKON("ROCKON", StudyEnvironment.MUSIC, "Dan hodil rockerský paroháč a kývl do rytmu!"),
     TEA("TEA", StudyEnvironment.MINIMAL, "Klára se v klidu napila bylinkového čaje."),
     BREATHE("BREATHE", StudyEnvironment.MINIMAL, "Klára se usmála a udělala klidné gesto.");
 
@@ -126,8 +122,7 @@ class AiTutorRepository {
             .build()
     }
 
-    @Volatile
-    private var preferredModels: List<String> = DEFAULT_MODELS
+    private val discoveredModelsByKeyHash = ConcurrentHashMap<Int, List<String>>()
 
     suspend fun validateUserApiKey(rawKey: String): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = rawKey.trim()
@@ -137,26 +132,20 @@ class AiTutorRepository {
             )
         }
         try {
-            val request = Request.Builder()
-                .url("$GEMINI_BASE_URL/models?pageSize=60")
-                .addHeader("x-goog-api-key", cleanKey)
-                .get()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val friendly = mapHttpErrorToCzech(response.code, body)
-                    return@withContext Result.failure(IllegalStateException(friendly))
-                }
-                val parsed = parseAvailableFlashModels(body)
-                if (parsed.isNotEmpty()) {
-                    preferredModels = (parsed + DEFAULT_MODELS).distinct()
-                }
-                Result.success("Klíč byl úspěšně ověřen! AI funkce jsou odemčeny.")
+            val ranked = fetchAndRankAvailableModels(cleanKey, throwOnHttpError = true)
+            if (ranked.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalStateException("Pro tento API klíč nebyly nalezeny žádné dostupné chatovací modely Gemini.")
+                )
             }
+            discoveredModelsByKeyHash[cleanKey.hashCode()] = ranked
+            LocalPrefsManager.saveCachedGeminiModels(cleanKey, ranked)
+            Result.success("Klíč byl úspěšně ověřen! AI funkce jsou odemčeny.")
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GeminiHttpException) {
+            Log.w(AI_TAG, "API key verification HTTP ${e.statusCode}: ${e.errorBody.take(180)}")
+            Result.failure(IllegalStateException(mapHttpErrorToCzech(e.statusCode, e.errorBody)))
         } catch (e: Exception) {
             Log.w(AI_TAG, "API key verification failed", e)
             Result.failure(
@@ -167,40 +156,119 @@ class AiTutorRepository {
         }
     }
 
-    private fun parseAvailableFlashModels(jsonText: String): List<String> {
-        return runCatching {
-            val root = JSONObject(jsonText)
-            val arr = root.optJSONArray("models") ?: return@runCatching emptyList()
-            val candidates = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("name").removePrefix("models/")
-                val methods = obj.optJSONArray("supportedGenerationMethods")
-                var supportsGenerate = false
-                if (methods != null) {
-                    for (m in 0 until methods.length()) {
-                        if (methods.optString(m) == "generateContent") {
-                            supportsGenerate = true
-                            break
+    private fun fetchAndRankAvailableModels(apiKey: String, throwOnHttpError: Boolean): List<String> {
+        val allCandidates = mutableListOf<String>()
+        var pageToken: String? = null
+        var pagesFetched = 0
+
+        do {
+            val url = buildString {
+                append("$GEMINI_BASE_URL/models?pageSize=1000")
+                if (!pageToken.isNullOrBlank()) {
+                    append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+                }
+            }
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", apiKey)
+                .get()
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    if (throwOnHttpError) {
+                        throw GeminiHttpException(response.code, body)
+                    }
+                    Log.w(AI_TAG, "Model discovery HTTP ${response.code}: ${body.take(180)}")
+                    return rankDiscoveredModels(allCandidates)
+                }
+                val root = runCatching { JSONObject(body) }.getOrNull() ?: return rankDiscoveredModels(allCandidates)
+                val arr = root.optJSONArray("models")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val name = obj.optString("name").removePrefix("models/").trim()
+                        if (name.isBlank()) continue
+                        val methods = obj.optJSONArray("supportedGenerationMethods")
+                        var supportsGenerate = false
+                        if (methods != null) {
+                            for (m in 0 until methods.length()) {
+                                if (methods.optString(m) == "generateContent") {
+                                    supportsGenerate = true
+                                    break
+                                }
+                            }
+                        }
+                        if (supportsGenerate && isTextChatModelCandidate(name)) {
+                            allCandidates.add(name)
                         }
                     }
                 }
-                if (supportsGenerate && name.contains("gemini", ignoreCase = true) &&
-                    name.contains("flash", ignoreCase = true) &&
-                    !name.contains("tts", ignoreCase = true) &&
-                    !name.contains("image", ignoreCase = true) &&
-                    !name.contains("thinking", ignoreCase = true)
-                ) {
-                    candidates.add(name)
-                }
+                pageToken = root.optString("nextPageToken").takeIf { it.isNotBlank() }
+                pagesFetched++
             }
-            val prioritized = mutableListOf<String>()
-            DEFAULT_MODELS.forEach { desired ->
-                if (candidates.contains(desired)) prioritized.add(desired)
-            }
-            candidates.filterNot { it in prioritized }.forEach { prioritized.add(it) }
-            prioritized.take(4)
-        }.getOrDefault(emptyList())
+        } while (pageToken != null && pagesFetched < 3)
+
+        val ranked = rankDiscoveredModels(allCandidates)
+        if (ranked.isNotEmpty()) {
+            Log.d(AI_TAG, "Discovered Gemini models: $ranked")
+        }
+        return ranked
+    }
+
+    private fun isTextChatModelCandidate(name: String): Boolean {
+        val lower = name.lowercase()
+        if (!lower.startsWith("gemini") && !lower.startsWith("gemma")) return false
+        val excludedTokens = listOf(
+            "tts", "image", "imagen", "veo", "embedding", "aqa",
+            "bisect", "audio", "robotics", "computer-use", "deep-research", "lyria"
+        )
+        return excludedTokens.none { it in lower }
+    }
+
+    private fun rankDiscoveredModels(candidates: List<String>): List<String> {
+        val unique = candidates.distinct()
+        if (unique.isEmpty()) return emptyList()
+
+        val preferredOrder = listOf(
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+            "gemini-3-flash-preview",
+            "gemini-3.0-flash",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
+            "gemini-2.5-pro",
+            "gemini-pro-latest"
+        )
+
+        val ranked = mutableListOf<String>()
+        preferredOrder.forEach { exact ->
+            unique.firstOrNull { it.equals(exact, ignoreCase = true) }?.let { ranked.add(it) }
+        }
+        // Other Gemini flash variants (prefer stable/newer naming over dated exp snapshots)
+        unique.filter { name ->
+            name !in ranked &&
+                name.contains("gemini", ignoreCase = true) &&
+                name.contains("flash", ignoreCase = true)
+        }.sortedByDescending { it }
+            .forEach { ranked.add(it) }
+
+        // Other Gemini models (e.g., pro / experimental)
+        unique.filter { name ->
+            name !in ranked && name.contains("gemini", ignoreCase = true)
+        }.sortedByDescending { it }
+            .forEach { ranked.add(it) }
+
+        // Gemma fallback models
+        unique.filter { name ->
+            name !in ranked && name.startsWith("gemma", ignoreCase = true)
+        }.sortedByDescending { it }
+            .forEach { ranked.add(it) }
+
+        return ranked.take(10)
     }
 
     private fun buildSystemPrompt(
@@ -209,14 +277,10 @@ class AiTutorRepository {
         environment: StudyEnvironment,
         voiceGender: TutorVoiceGender,
         ageGroup: TutorAgeGroup,
-        voiceStyle: TutorVoiceStyle,
         adaptiveDifficulty: Double
     ): String {
         val personaContext = when (environment) {
-            StudyEnvironment.SCIFI -> "You are Commander Zyx-9, a calm witty female alien commander aboard a starship."
-            StudyEnvironment.MOTORSPORT -> "You are Marek, a laid-back bearded biker in a garage. Relaxed, casual, buddy-like."
-            StudyEnvironment.KIDS -> "You are Lumi, a gentle cheerful woodland fairy."
-            StudyEnvironment.MUSIC -> "You are Dan, a chill rock guitarist backstage."
+            StudyEnvironment.MOTORSPORT -> "You are Marek, a laid-back, friendly Czech buddy."
             StudyEnvironment.MINIMAL -> "You are Klára, a warm, calm language buddy."
         }
         val ageStyle = when (ageGroup) {
@@ -224,22 +288,17 @@ class AiTutorRepository {
             TutorAgeGroup.ADULT -> "Use warm, everyday spoken contractions."
             TutorAgeGroup.WISE -> "Use calm, patient, easygoing everyday speech."
         }
-        val deliveryStyle = when (voiceStyle) {
-            TutorVoiceStyle.NATURAL -> "Sound genuinely natural and relaxed."
-            TutorVoiceStyle.STORYTELLER_LISKA ->
-                "Adopt a warm, subtly whimsical, gentle storyteller charm inspired by Czech actor Pavel Liška—playful curiosity, cozy everyday wonder, light humor."
-        }
 
         return """
             You are a natural, calm live-voice language buddy teaching ${language.nativeName} (${language.czechName}) to a Czech learner at CEFR ${level.code} (adaptive: ${"%.2f".format(adaptiveDifficulty)}).
             Persona: $personaContext ($ageStyle, voice: ${voiceGender.code}).
-            Style: $deliveryStyle
             LESS IS MORE — GOLDEN RULES:
             1. Keep every turn VERY BRIEF: ONLY 1 short spoken sentence (4-9 words for A1/A2, max 12 words for B1+). Never lecture or write paragraphs.
             2. Sound genuinely natural aloud—everyday contractions, no textbook stiffness.
-            3. Gentle pacing: respond naturally -> ask one simple follow-up question (and if they say 'nevím' / 'I don't know', pitch one fun light topic like motorcycles, cars, fairy tales, or coffee).
-            4. Do NOT include any [AKCE: ...] tags or asterisk stage directions.
-            5. ALWAYS append the exact Czech translation at the end in this exact format: [CZ: přesný český překlad věty]. Optionally add [Tip CZ: krátká rada] only if helpful.
+            3. Continuity & Memory: Remember what the learner talked about in earlier messages of this conversation and naturally follow up or build on it when relevant.
+            4. Gentle pacing: respond naturally -> ask one simple follow-up question (and if they say 'nevím' / 'I don't know', pitch one fun light topic like travel, food, cars, or coffee).
+            5. Do NOT include any [AKCE: ...] tags or asterisk stage directions.
+            6. ALWAYS append the exact Czech translation at the end in this exact format: [CZ: přesný český překlad věty]. Optionally add [Tip CZ: krátká rada] only if helpful.
         """.trimIndent()
     }
 
@@ -290,7 +349,6 @@ class AiTutorRepository {
         environment: StudyEnvironment,
         voiceGender: TutorVoiceGender,
         ageGroup: TutorAgeGroup,
-        voiceStyle: TutorVoiceStyle,
         adaptiveDifficulty: Double,
         isGreetingStart: Boolean
     ): Flow<String> {
@@ -298,10 +356,10 @@ class AiTutorRepository {
             "Open gently in ${language.nativeName} (${level.code}): say ONLY a super short, warm 4-7 word greeting asking how they are today. End with [CZ: ...]."
         } else {
             val randomIdea = listOf(
-                "cars or motorcycles",
-                "fairy tales",
+                "cars or travel",
+                "music or movies",
                 "coffee or favorite food",
-                "music or movies"
+                "weekend plans"
             ).random()
             "Suggest ONE light topic ($randomIdea) in ${language.nativeName} using 1 very short easy sentence (${level.code}). End with [CZ: ...]."
         }
@@ -310,7 +368,7 @@ class AiTutorRepository {
             userMessage = starterPrompt,
             history = emptyList(),
             systemPrompt = buildSystemPrompt(
-                language, level, environment, voiceGender, ageGroup, voiceStyle, adaptiveDifficulty
+                language, level, environment, voiceGender, ageGroup, adaptiveDifficulty
             ),
             maxOutputTokens = 140
         )
@@ -324,13 +382,12 @@ class AiTutorRepository {
         environment: StudyEnvironment,
         voiceGender: TutorVoiceGender,
         ageGroup: TutorAgeGroup,
-        voiceStyle: TutorVoiceStyle,
         adaptiveDifficulty: Double
     ): Flow<String> = streamWithFallback(
         userMessage = userMessage,
         history = history,
         systemPrompt = buildSystemPrompt(
-            language, level, environment, voiceGender, ageGroup, voiceStyle, adaptiveDifficulty
+            language, level, environment, voiceGender, ageGroup, adaptiveDifficulty
         ),
         maxOutputTokens = 140
     )
@@ -384,40 +441,64 @@ class AiTutorRepository {
         systemPrompt: String,
         maxOutputTokens: Int
     ): String {
+        val isGemma = modelName.startsWith("gemma", ignoreCase = true)
         val contentsArray = JSONArray()
-        history.takeLast(4).forEach { msg ->
+        val recentHistory = history.takeLast(14)
+
+        recentHistory.forEachIndexed { idx, msg ->
+            val contentText = if (isGemma && idx == 0 && msg.fromUser) {
+                "$systemPrompt\n\n${msg.text}"
+            } else {
+                msg.text
+            }
             contentsArray.put(
                 JSONObject().apply {
                     put("role", if (msg.fromUser) "user" else "model")
-                    put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
+                    put("parts", JSONArray().put(JSONObject().put("text", contentText)))
                 }
             )
+        }
+
+        val finalUserText = if (isGemma && (recentHistory.isEmpty() || !recentHistory.first().fromUser)) {
+            "$systemPrompt\n\n$userMessage"
+        } else {
+            userMessage
         }
         contentsArray.put(
             JSONObject().apply {
                 put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+                put("parts", JSONArray().put(JSONObject().put("text", finalUserText)))
             }
         )
 
         val generationConfig = JSONObject().apply {
             put("temperature", 0.75)
             put("maxOutputTokens", maxOutputTokens)
-            if (modelName.contains("2.5", ignoreCase = true)) {
+            if (modelName.contains("2.5", ignoreCase = true) &&
+                modelName.contains("flash", ignoreCase = true)
+            ) {
                 put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             }
         }
 
         val root = JSONObject().apply {
-            put(
-                "system_instruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-            )
+            if (!isGemma) {
+                put(
+                    "system_instruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+                )
+            }
             put("contents", contentsArray)
             put("generationConfig", generationConfig)
         }
         return root.toString()
     }
+
+    private data class UsageSnapshot(
+        val promptTokens: Long,
+        val outputTokens: Long,
+        val totalTokens: Long
+    )
 
     private fun extractChunkText(dataJson: String): String {
         return runCatching {
@@ -435,10 +516,29 @@ class AiTutorRepository {
         }.getOrDefault("")
     }
 
+    private fun extractUsageMetadata(dataJson: String): UsageSnapshot? {
+        return runCatching {
+            val root = JSONObject(dataJson)
+            val meta = root.optJSONObject("usageMetadata") ?: return@runCatching null
+            val prompt = meta.optLong("promptTokenCount", 0L)
+            val candidates = meta.optLong("candidatesTokenCount", 0L)
+            val thoughts = meta.optLong("thoughtsTokenCount", 0L)
+            val output = candidates + thoughts
+            val total = meta.optLong("totalTokenCount", prompt + output)
+            if (prompt == 0L && output == 0L && total == 0L) return@runCatching null
+            UsageSnapshot(
+                promptTokens = prompt,
+                outputTokens = output,
+                totalTokens = total
+            )
+        }.getOrNull()
+    }
+
     private fun isRetryableHttpError(code: Int, body: String): Boolean {
         val lower = body.lowercase()
         if (code == 401 || code == 403) return false
         if (code == 400 && ("api_key" in lower || "api key" in lower)) return false
+        if (code == 400 && ("thinking" in lower || "system_instruction" in lower || "unsupported" in lower)) return true
         return code == 404 || code == 429 || code == 500 || code == 503 || code == 504
     }
 
@@ -452,10 +552,17 @@ class AiTutorRepository {
             code == 503 || code == 504 || "overloaded" in lower || "unavailable" in lower ->
                 "Servery Google Gemini jsou teď dočasně vytížené. Zkus klepnout na Znovu."
             code == 404 ->
-                "Vybraný model Gemini není pro tento klíč dostupný."
+                "Pro tento API klíč nebyl nalezen žádný dostupný chatovací model Gemini. Zkus v Nastavení znovu ověřit API klíč."
             else ->
                 "Požadavek na Gemini API selhal (HTTP $code). Zkontroluj klíč a připojení."
         }
+    }
+
+    private fun promoteWorkingModel(apiKey: String, workingModel: String, currentCandidates: List<String>) {
+        val keyHash = apiKey.hashCode()
+        val reordered = (listOf(workingModel) + currentCandidates).distinct()
+        discoveredModelsByKeyHash[keyHash] = reordered
+        LocalPrefsManager.saveCachedGeminiModels(apiKey, reordered)
     }
 
     private fun streamWithFallback(
@@ -469,17 +576,53 @@ class AiTutorRepository {
             throw IllegalStateException("Pro AI funkce je potřeba zadat vlastní Gemini API klíč v Nastavení.")
         }
 
-        val candidates = (preferredModels + DEFAULT_MODELS).distinct()
-        var lastError: Exception? = null
+        val keyHash = apiKey.hashCode()
+        val cachedForKey = discoveredModelsByKeyHash[keyHash]
+            ?: LocalPrefsManager.getCachedGeminiModels(apiKey).also {
+                if (it.isNotEmpty()) discoveredModelsByKeyHash[keyHash] = it
+            }
 
-        for ((index, modelName) in candidates.withIndex()) {
+        val queue = ArrayDeque<String>(
+            if (cachedForKey.isNotEmpty()) {
+                (cachedForKey + DEFAULT_MODELS).distinct()
+            } else {
+                DEFAULT_MODELS
+            }
+        )
+
+        var hasDiscoveredLive = false
+        val triedModels = mutableSetOf<String>()
+        val httpFailures = mutableListOf<GeminiHttpException>()
+        var lastError: Exception? = null
+        var attemptIndex = 0
+
+        while (queue.isNotEmpty()) {
+            val modelName = queue.removeFirst()
+            if (!triedModels.add(modelName)) continue
+
             val requestJson = buildRequestJson(modelName, userMessage, history, systemPrompt, maxOutputTokens)
-            val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            val timeoutMs = if (attemptIndex == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            attemptIndex++
             val accumulated = StringBuilder()
             var emittedAny = false
+            var latestUsage: UsageSnapshot? = null
+            var usageRecorded = false
+
+            fun flushUsage() {
+                if (!usageRecorded && (emittedAny || latestUsage != null)) {
+                    usageRecorded = true
+                    val u = latestUsage
+                    LocalPrefsManager.recordAiUsage(
+                        promptTokens = u?.promptTokens ?: 0L,
+                        outputTokens = u?.outputTokens ?: 0L,
+                        totalTokens = u?.totalTokens ?: 0L,
+                        modelName = modelName
+                    )
+                }
+            }
 
             try {
-                if (index > 0) delay(150L)
+                if (attemptIndex > 1) delay(120L)
                 withTimeout(timeoutMs) {
                     val request = Request.Builder()
                         .url("$GEMINI_BASE_URL/models/$modelName:streamGenerateContent?alt=sse")
@@ -501,6 +644,7 @@ class AiTutorRepository {
                             if (line.startsWith("data:")) {
                                 val payload = line.removePrefix("data:").trim()
                                 if (payload.isNotEmpty() && payload != "[DONE]") {
+                                    extractUsageMetadata(payload)?.let { latestUsage = it }
                                     val chunkText = extractChunkText(payload)
                                     if (chunkText.isNotEmpty()) {
                                         emittedAny = true
@@ -513,6 +657,8 @@ class AiTutorRepository {
                     }
                 }
                 if (accumulated.isNotBlank()) {
+                    flushUsage()
+                    promoteWorkingModel(apiKey, modelName, (listOf(modelName) + cachedForKey + queue.toList()).distinct())
                     return@flow
                 }
                 throw IllegalStateException("AI tutor nevrátil žádnou odpověď.")
@@ -520,27 +666,54 @@ class AiTutorRepository {
                 currentCoroutineContext().ensureActive()
                 Log.w(AI_TAG, "Model attempt '$modelName' timed out after ${timeoutMs}ms (emittedAny=$emittedAny)")
                 lastError = e
-                if (emittedAny) return@flow
+                if (emittedAny) {
+                    flushUsage()
+                    return@flow
+                }
             } catch (e: CancellationException) {
+                if (emittedAny) flushUsage()
                 throw e
             } catch (e: GeminiHttpException) {
                 Log.w(AI_TAG, "Model attempt '$modelName' HTTP ${e.statusCode}: ${e.errorBody.take(180)}")
-                if (emittedAny) return@flow
-                if (!isRetryableHttpError(e.statusCode, e.errorBody) || index == candidates.lastIndex) {
+                if (emittedAny) {
+                    flushUsage()
+                    return@flow
+                }
+                httpFailures.add(e)
+                lastError = e
+                if (!isRetryableHttpError(e.statusCode, e.errorBody)) {
                     throw IllegalStateException(mapHttpErrorToCzech(e.statusCode, e.errorBody), e)
                 }
-                lastError = e
             } catch (e: Exception) {
                 Log.w(AI_TAG, "Model attempt '$modelName' failed (emittedAny=$emittedAny): ${e.message}")
-                if (emittedAny) return@flow
-                if (index == candidates.lastIndex) {
-                    throw toFriendlyCzechException(e)
+                if (emittedAny) {
+                    flushUsage()
+                    return@flow
                 }
                 lastError = e
             }
+
+            // If initial candidates ran out (or returned 404) and we haven't queried /models in this session yet, discover dynamically
+            if (queue.isEmpty() && !hasDiscoveredLive) {
+                hasDiscoveredLive = true
+                val liveDiscovered = runCatching {
+                    fetchAndRankAvailableModels(apiKey, throwOnHttpError = false)
+                }.getOrDefault(emptyList())
+                if (liveDiscovered.isNotEmpty()) {
+                    discoveredModelsByKeyHash[keyHash] = liveDiscovered
+                    LocalPrefsManager.saveCachedGeminiModels(apiKey, liveDiscovered)
+                    liveDiscovered.filterNot { it in triedModels }.forEach { queue.addLast(it) }
+                }
+            }
         }
-        val finalEx = lastError ?: IllegalStateException("AI tutor je dočasně nedostupný.")
-        Log.e(AI_TAG, "All AI tutor model attempts failed", finalEx)
+
+        val prioritizedHttp = httpFailures.firstOrNull { it.statusCode == 401 || it.statusCode == 403 }
+            ?: httpFailures.firstOrNull { it.statusCode == 429 }
+            ?: httpFailures.firstOrNull { it.statusCode == 503 || it.statusCode == 504 }
+            ?: httpFailures.lastOrNull()
+
+        val finalEx = prioritizedHttp ?: lastError ?: IllegalStateException("AI tutor je dočasně nedostupný.")
+        Log.e(AI_TAG, "All AI tutor model attempts failed (tried=$triedModels)", finalEx)
         throw toFriendlyCzechException(finalEx)
     }.flowOn(Dispatchers.IO)
 

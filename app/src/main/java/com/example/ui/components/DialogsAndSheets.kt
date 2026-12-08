@@ -707,3 +707,101 @@ fun ApiKeyGuideDialog(
         }
     )
 }
+
+@Composable
+fun AiModeWelcomeDialog(
+    onContinue: () -> Unit,
+    onOpenApiKeyGuide: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onContinue,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Vítej v LinguiCore", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Aplikace funguje ve dvou režimech — můžeš se učit okamžitě i bez AI, nebo si AI funkce kdykoli odemknout vlastním klíčem:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    color = EmeraldSuccess.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Režim bez AI (zdarma a bez limitů)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccess
+                        )
+                        Text(
+                            text = "Všechny lekce, slovíčka, gramatika, opakování, hry, výslovnost i mluvení fungují přímo v telefonu bez účtu, bez klíče a bez jakýchkoli denních limitů.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Režim s vlastním Gemini API klíčem",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Zadáním vlastního bezplatného klíče v Nastavení odemkneš konverzačního AI tutora a chytré AI vysvětlení. Čerpáš jen svou osobní denní kvótu a aktuální spotřebu najdeš v Nastavení.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onContinue,
+                modifier = Modifier.testTag("ai_mode_welcome_continue_button")
+            ) {
+                Text("Rozumím, začít")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onOpenApiKeyGuide,
+                modifier = Modifier.testTag("ai_mode_welcome_guide_button")
+            ) {
+                Text("Jak získat API klíč")
+            }
+        }
+    )
+}
+
